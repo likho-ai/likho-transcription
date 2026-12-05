@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     device: str = "auto"
     compute_type: str = "auto"
     cpu_threads: int = 0
+    # How many 30-second chunks are decoded together. Fewer use less memory: large-v3 on a CPU
+    # with 16 GB ran out of memory at 8 on calls longer than a few minutes.
+    batch_size: int = 8
     # Less detected speech than this and the recording is not decoded: its transcript is empty.
     min_speech_seconds: float = 2.0
 

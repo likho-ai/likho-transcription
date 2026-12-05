@@ -65,6 +65,7 @@ class EngineProvider:
                 device=self._settings.device,
                 compute_type=self._settings.compute_type,
                 cpu_threads=self._settings.cpu_threads,
+                batch_size=self._settings.batch_size,
                 min_speech_seconds=self._settings.min_speech_seconds,
             )
         )

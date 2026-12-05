@@ -172,6 +172,7 @@ class Engine:
             self.settings.chunk_seconds,
             self.settings.speech_threshold,
             self.settings.skip_silence_seconds,
+            min_speech_seconds=self.settings.min_speech_seconds,
         )
         return ChunkPlan(tuple(chunks), duration_seconds(audio))
 

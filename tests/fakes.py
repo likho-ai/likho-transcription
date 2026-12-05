@@ -83,7 +83,12 @@ def fake_engine(
     ranked: list[tuple[str, float]] | None = None,
 ) -> tuple[Engine, Any]:
     pipeline = pipeline or FakePipeline()
-    engine = Engine(settings or EngineSettings(), model=FakeModel(language, probability, ranked), pipeline=pipeline)
+    # The fakes decode silent recordings, so the speech minimum is off unless a test sets it.
+    engine = Engine(
+        settings or EngineSettings(min_speech_seconds=0.0),
+        model=FakeModel(language, probability, ranked),
+        pipeline=pipeline,
+    )
     return engine, pipeline
 
 

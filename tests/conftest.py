@@ -246,7 +246,7 @@ async def platform(tmp_path_factory: pytest.TempPathFactory) -> AsyncIterator[Pl
 
     def engine_factory(size: str) -> Engine:
         return Engine(
-            EngineSettings(model_size=size),
+            EngineSettings(model_size=size, min_speech_seconds=0.0),
             model=FakeModel("hi", 0.91, [("hi", 0.91), ("ur", 0.07)]),
             pipeline=pipeline,
         )

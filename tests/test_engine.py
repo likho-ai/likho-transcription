@@ -22,7 +22,14 @@ def test_resolve_device_auto_picks_a_concrete_pair() -> None:
 
 
 @pytest.mark.parametrize(
-    "bad", [{"chunk_seconds": 0}, {"chunk_seconds": 31}, {"speech_threshold": 1.0}, {"batch_size": 0}]
+    "bad",
+    [
+        {"chunk_seconds": 0},
+        {"chunk_seconds": 31},
+        {"speech_threshold": 1.0},
+        {"batch_size": 0},
+        {"min_speech_seconds": -1},
+    ],
 )
 def test_settings_reject_values_that_would_lose_speech(bad: dict) -> None:
     with pytest.raises(ValueError):
@@ -60,7 +67,7 @@ def test_default_decision(language: str, probability: float, expected: Decision)
 
 class TestDecode:
     def test_passes_the_plan_and_the_settings_to_the_pipeline(self) -> None:
-        engine, pipeline = fake_engine(settings=EngineSettings(beam_size=3))
+        engine, pipeline = fake_engine(settings=EngineSettings(beam_size=3, min_speech_seconds=0.0))
         plan = engine.plan(SILENCE)
         lines = list(engine.decode(SILENCE, plan, "hi", hotwords="त्रिफला"))
 

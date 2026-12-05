@@ -136,10 +136,32 @@ def test_plan_chunks_keeps_detected_speech_and_splits_long_stretches(monkeypatch
     assert all(chunks[i].end == chunks[i + 1].start for i in range(1, len(chunks) - 1))
 
 
-def test_plan_chunks_decodes_everything_when_no_speech_is_found() -> None:
+def test_plan_chunks_decodes_everything_when_no_speech_is_found_and_no_minimum_is_set() -> None:
     silence = np.zeros(SAMPLE_RATE * 4, dtype=np.float32)  # the real voice detector runs on this
 
     assert plan_chunks(silence, 15, 0.3, 3.0) == [Chunk(0.0, 4.0)]
+
+
+def test_plan_chunks_leaves_a_recording_without_speech_undecoded() -> None:
+    silence = np.zeros(SAMPLE_RATE * 4, dtype=np.float32)
+
+    assert plan_chunks(silence, 15, 0.3, 3.0, min_speech_seconds=2.0) == []
+
+
+def test_plan_chunks_leaves_a_recording_with_too_little_speech_undecoded(monkeypatch: pytest.MonkeyPatch) -> None:
+    audio = noise_with_gaps(30.0, [])
+    blips = [(0, int(0.5 * SAMPLE_RATE)), (20 * SAMPLE_RATE, int(21.2 * SAMPLE_RATE))]  # 1.7 s in all
+    monkeypatch.setattr(chunking, "speech_regions", lambda audio, threshold, skip: blips)
+
+    assert plan_chunks(audio, 15, 0.3, 3.0, min_speech_seconds=2.0) == []
+
+
+def test_plan_chunks_keeps_a_recording_with_enough_speech(monkeypatch: pytest.MonkeyPatch) -> None:
+    audio = noise_with_gaps(30.0, [])
+    regions = [(5 * SAMPLE_RATE, 8 * SAMPLE_RATE)]  # 3 s
+    monkeypatch.setattr(chunking, "speech_regions", lambda audio, threshold, skip: regions)
+
+    assert plan_chunks(audio, 15, 0.3, 3.0, min_speech_seconds=2.0) == [Chunk(5.0, 8.0)]
 
 
 def test_plan_chunks_of_empty_audio_is_empty() -> None:

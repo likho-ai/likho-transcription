@@ -161,11 +161,25 @@ def plan_chunks(
     speech_threshold: float,
     skip_silence_seconds: float,
     loud: np.ndarray | None = None,
+    min_speech_seconds: float = 0.0,
 ) -> list[Chunk]:
-    """The chunks to decode, in order. Every moment of speech is in exactly one chunk."""
+    """The chunks to decode, in order. Every moment of speech is in exactly one chunk.
+
+    A recording with less speech than min_speech_seconds in all (ringing, hold music, a call
+    dropped before anyone spoke) gets no chunks: Whisper invents text on such audio. With 0,
+    a recording where nothing is found is decoded whole instead.
+    """
     if len(audio) == 0:
         return []
     regions = speech_regions(audio, speech_threshold, skip_silence_seconds)
+    speech_seconds = sum(end - start for start, end in regions) / SAMPLE_RATE
+    if min_speech_seconds > 0 and speech_seconds < min_speech_seconds:
+        log.warning(
+            "The voice detector found %.1f s of speech, under %.1f s; nothing is decoded.",
+            speech_seconds,
+            min_speech_seconds,
+        )
+        return []
     if not regions:
         log.warning("The voice detector found no speech; decoding the whole recording anyway.")
         regions = [(0, len(audio))]

@@ -41,6 +41,9 @@ class EngineSettings:
     # Only silences at least this long are skipped. Shorter pauses are decoded together
     # with the speech around them, so nothing quiet is lost.
     skip_silence_seconds: float = 3.0
+    # A recording with less detected speech than this in all is not decoded (its transcript is
+    # empty): on ringing or hold music Whisper writes text nobody said. 0 decodes everything.
+    min_speech_seconds: float = 2.0
 
     # Only transcribe the first N seconds (0 = whole file). Handy for quick checks.
     limit_seconds: float = 0.0
@@ -52,5 +55,7 @@ class EngineSettings:
             raise ValueError("speech_threshold must be between 0 and 1")
         if self.skip_silence_seconds < 0.5:
             raise ValueError("skip_silence_seconds must be at least 0.5")
+        if self.min_speech_seconds < 0:
+            raise ValueError("min_speech_seconds must not be negative")
         if self.beam_size < 1 or self.batch_size < 1:
             raise ValueError("beam_size and batch_size must be at least 1")

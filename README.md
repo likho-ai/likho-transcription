@@ -20,7 +20,8 @@ The repository holds two packages:
 1. **Load.** The file is read exactly as it was uploaded; any format FFmpeg reads works. It is
    converted to 16 kHz mono in memory.
 2. **Find the speech.** A voice detector marks where people talk. Silences of 3 seconds or more
-   are skipped; shorter pauses are kept.
+   are skipped; shorter pauses are kept. A recording with under 2 seconds of speech in all is
+   not decoded (`MIN_SPEECH_SECONDS`): its transcript is empty.
 3. **Cut in pauses.** Speech is cut into chunks of at most 12 seconds, always inside a pause, so
    no word is cut in half and no second of speech is dropped.
 4. **Detect the language.** The model's five best guesses are kept with the transcript.
@@ -209,6 +210,7 @@ ConfigMaps and Secrets.
 | `DEVICE` | `auto` | `auto` uses a CUDA GPU when there is one, otherwise the CPU |
 | `COMPUTE_TYPE` | `auto` | `auto` is `float16` on a GPU and `int8` on a CPU |
 | `CPU_THREADS` | `0` | Threads for decoding on a CPU. 0 = the library's default (4) |
+| `MIN_SPEECH_SECONDS` | `2` | A recording with less detected speech than this (ringing, hold music, a call dropped before anyone spoke) is not decoded and its transcript is empty, because Whisper writes text nobody said on such audio. 0 decodes everything |
 | `WORKER_ENABLED` | `true` | `false` runs only the gRPC API |
 | `JOB_START` | `all` | `all` also takes jobs queued while no worker ran; `new` takes only later ones |
 | `JOB_MAX_DELIVER` | `3` | Attempts before a job is marked failed |

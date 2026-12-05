@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     device: str = "auto"
     compute_type: str = "auto"
     cpu_threads: int = 0
+    # Less detected speech than this and the recording is not decoded: its transcript is empty.
+    min_speech_seconds: float = 2.0
 
     # --- job queue --------------------------------------------------------------
     # Take jobs from the event bus. Switch off to run only the gRPC API.

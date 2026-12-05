@@ -7,7 +7,7 @@ It knows nothing about Hinglish: turning that text into Roman letters is the cal
 
 import logging
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -29,6 +29,10 @@ DETECTION_SECONDS = 30
 # OpenAI's sample_len) whatever max_length or max_new_tokens say. That is about 13 s of
 # fast Hindi in Devanagari, and the audio after the cut-off is silently dropped.
 MAX_OUTPUT_TOKENS = 224
+# Hotwords share the decoder's 448 positions with the text. faster-whisper cuts a longer prompt at
+# 223 tokens, mid-word and silently, and every prompt token is one less for the chunk's text.
+# Devanagari costs 6 to 13 tokens a name, so this holds about fifteen names.
+HOTWORD_TOKENS = 160
 # A chunk shorter than this that still overflows the decoder is a repetition loop, not speech.
 MIN_SPLIT_SECONDS = 2.0
 
@@ -228,6 +232,32 @@ class Engine:
                 yield from self._decode(audio, loud, halve(Chunk(raw.start, raw.end), loud), language, hotwords)
             else:
                 yield raw
+
+    def fit_hotwords(self, terms: Sequence[str], max_tokens: int = HOTWORD_TOKENS) -> str | None:
+        """The glossary names as one hotword prompt, keeping whole names, in order, while they fit.
+
+        The names left out are logged: past the limit faster-whisper would cut the prompt
+        mid-name, without a word, and leave less room for the text.
+        """
+        terms = [term for term in terms if term.strip()]
+        hf_tokenizer = getattr(self.model, "hf_tokenizer", None)
+        if not terms or hf_tokenizer is None:
+            return ", ".join(terms) or None
+        kept: list[str] = []
+        for term in terms:
+            prompt = " " + ", ".join([*kept, term])
+            if len(hf_tokenizer.encode(prompt, add_special_tokens=False).ids) > max_tokens:
+                break
+            kept.append(term)
+        if len(kept) < len(terms):
+            log.warning(
+                "%d of %d glossary names fit the %d-token hotword prompt; left out: %s",
+                len(kept),
+                len(terms),
+                max_tokens,
+                ", ".join(terms[len(kept) :]),
+            )
+        return ", ".join(kept) or None
 
     def budget(self, hotwords: str | None) -> int | None:
         """The token budget for one chunk with these hotwords (cached per hotword string)."""

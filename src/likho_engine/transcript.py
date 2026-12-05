@@ -127,7 +127,7 @@ def transcribe(
         on_start(audio_seconds, detection, decision)
 
     plan = engine.plan(audio)
-    hotwords = ", ".join(language.hotwords(decision.decode_as)) or None
+    hotwords = engine.fit_hotwords(language.hotwords(decision.decode_as))
 
     segments: list[Segment] = []
     for line in engine.decode(audio, plan, decision.decode_as, hotwords, should_stop):

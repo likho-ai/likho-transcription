@@ -208,3 +208,27 @@ class TestTranscribe:
                 should_stop=lambda: len(seen) >= 1,
             )
         assert len(seen) == 1
+
+
+class CharTokenizer:
+    """One token per character: enough to see where the hotword prompt is cut."""
+
+    def encode(self, text: str, add_special_tokens: bool = True) -> SimpleNamespace:
+        return SimpleNamespace(ids=list(text))
+
+
+def test_hotwords_keep_whole_names_while_they_fit(caplog: pytest.LogCaptureFixture) -> None:
+    engine, _ = fake_engine()
+    engine.model.hf_tokenizer = CharTokenizer()
+    # " aaaa, bbbb" is 11 characters; adding ", cccc" makes 17.
+    assert engine.fit_hotwords(["aaaa", "bbbb", "cccc"], max_tokens=16) == "aaaa, bbbb"
+    assert "left out: cccc" in caplog.text
+    assert engine.fit_hotwords(["aaaa", "bbbb"], max_tokens=16) == "aaaa, bbbb"
+    assert engine.fit_hotwords(["toolongname"], max_tokens=5) is None
+    assert engine.fit_hotwords(["", "  "]) is None
+
+
+def test_hotwords_pass_whole_without_a_tokenizer() -> None:
+    engine, _ = fake_engine()
+    assert engine.fit_hotwords(["त्रिफला", "नीम"]) == "त्रिफला, नीम"
+    assert engine.fit_hotwords([]) is None

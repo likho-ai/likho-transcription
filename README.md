@@ -31,7 +31,10 @@ The repository holds two packages:
    Whisper writes at most 224 tokens per chunk and drops the rest; a chunk that reaches the limit
    is decoded again in two halves. The workspace's glossary is given to the model as names to
    listen for.
-6. **Clean.** Repetition loops (`haan haan haan haan ...`) are collapsed.
+6. **Clean.** Repetition loops (`haan haan haan haan ...`) are collapsed. A line the model made up
+   is left out and logged: a video outro it learnt from subtitles (`सब्सक्राइब कर दो`, "thanks for
+   watching"), or a line it rates as probably silence (no-speech probability over 0.6) without
+   confidence in the words (average log-probability under -1).
 7. **Write layer 2.** likho-language turns each line into Hinglish with the workspace's spellings.
 
 ## Use the engine from the command line

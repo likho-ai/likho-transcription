@@ -18,6 +18,7 @@ from faster_whisper.tokenizer import Tokenizer
 
 from likho_engine.audio import duration_seconds
 from likho_engine.chunking import Chunk, halve, loudness, plan_chunks
+from likho_engine.cleanup import is_invented
 from likho_engine.config import LANGUAGE_CANDIDATES, SAMPLE_RATE, EngineSettings
 
 log = logging.getLogger(__name__)
@@ -194,8 +195,12 @@ class Engine:
             if should_stop is not None and should_stop():
                 raise StopRequested
             text = raw.text.strip()
-            if text:
-                yield Line(float(raw.start), float(raw.end), text)
+            if not text:
+                continue
+            if is_invented(text, getattr(raw, "no_speech_prob", 0.0), getattr(raw, "avg_logprob", 0.0)):
+                log.info("[%.1fs -> %.1fs] left out as invented: %s", raw.start, raw.end, text)
+                continue
+            yield Line(float(raw.start), float(raw.end), text)
 
     def _decode(
         self, audio: np.ndarray, loud: np.ndarray, chunks: list[Chunk], language: str, hotwords: str | None

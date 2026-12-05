@@ -83,6 +83,13 @@ class TestDecode:
         engine, _ = fake_engine(pipeline=FakePipeline([(0.0, 1.0, "   "), (1.0, 2.0, " ठीक है ")]))
         assert [line.text for line in engine.decode(SILENCE, engine.plan(SILENCE), "hi")] == ["ठीक है"]
 
+    def test_invented_lines_are_dropped(self) -> None:
+        engine, _ = fake_engine(
+            pipeline=FakePipeline([(0.0, 1.0, "सब्सक्राइब कर दो"), (1.0, 2.0, "पिनकोड बताइए"), (2.0, 3.0, "धन्यवाद")])
+        )
+        lines = [line.text for line in engine.decode(SILENCE, engine.plan(SILENCE), "hi")]
+        assert lines == ["पिनकोड बताइए", "धन्यवाद"]
+
     def test_stops_between_lines_when_asked(self) -> None:
         engine, _ = fake_engine()
         seen = []

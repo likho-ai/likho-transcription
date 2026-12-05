@@ -2,7 +2,40 @@
 
 import pytest
 
-from likho_engine.cleanup import collapse_repeats
+from likho_engine.cleanup import collapse_repeats, is_invented
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "सब्सक्राइब कर दो",
+        "चैनल को सबस्क्राइब करें",
+        "Thanks for watching!",
+        "thank you for watching",
+        "देखने के लिए धन्यवाद",
+        "लाइक और शेयर करें",
+    ],
+)
+def test_video_outros_are_invented(text: str) -> None:
+    assert is_invented(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "धन्यवाद",
+        "ठीक है जी आपका ऑर्डर कल तक पहुँच जाएगा",
+        "आपने जो प्लान लिया था उसका subscription renew करना है क्या आप बताइए अभी कितने दिन की दवाई बची है",
+    ],
+)
+def test_real_call_lines_are_kept(text: str) -> None:
+    assert not is_invented(text)
+
+
+def test_a_line_the_model_rates_as_silence_is_invented() -> None:
+    assert is_invented("हाँ", no_speech_prob=0.8, avg_logprob=-1.4)
+    assert not is_invented("हाँ", no_speech_prob=0.8, avg_logprob=-0.3), "confident text is kept"
+    assert not is_invented("हाँ", no_speech_prob=0.3, avg_logprob=-1.4), "probably speech is kept"
 
 
 @pytest.mark.parametrize(

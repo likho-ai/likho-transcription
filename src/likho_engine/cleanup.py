@@ -3,10 +3,34 @@
 A speech model sometimes gets stuck and repeats a phrase over and over ("theek hai ji, theek
 hai ji, theek hai ji, ..."). collapse_repeats() trims such runs while leaving natural
 repetition ("haan haan", "theek hai theek hai") alone.
+
+Whisper also writes lines nobody said, learnt from video subtitles: "सब्सक्राइब कर दो",
+"thanks for watching". is_invented() recognises them, and a line the model itself rates as
+probably not speech.
 """
+
+import re
 
 MAX_PHRASE_WORDS = 8
 _PUNCTUATION = ",.?!;:\"'।॥"  # ASCII marks and the Devanagari danda
+
+# Whisper's own skip rule: probably silence, and not decoded with confidence either.
+NO_SPEECH_PROBABILITY = 0.6
+LOW_AVERAGE_LOGPROB = -1.0
+# A short line built around a video outro is an invention: calls do not ask anyone to subscribe.
+STOCK_LINE_WORDS = 8
+_STOCK = re.compile(
+    r"subscribe|सब्सक्राइब|सबस्क्राइब|thanks? (you )?for watching|देखने के लिए (धन्यवाद|शुक्रिया)"
+    r"|like,? (and )?share|लाइक,? (और )?शेयर|बेल आइकन|bell icon",
+    re.IGNORECASE,
+)
+
+
+def is_invented(text: str, no_speech_prob: float = 0.0, avg_logprob: float = 0.0) -> bool:
+    """True for a line the model most likely made up rather than heard."""
+    if no_speech_prob > NO_SPEECH_PROBABILITY and avg_logprob < LOW_AVERAGE_LOGPROB:
+        return True
+    return len(text.split()) <= STOCK_LINE_WORDS and _STOCK.search(text) is not None
 
 
 def _normalise(token: str) -> str:

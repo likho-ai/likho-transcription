@@ -110,6 +110,26 @@ class TestDecode:
         assert engine.ran_out_of_tokens(SimpleNamespace(tokens=[0] * 223))  # seen with a shorter max_length
         assert not engine.ran_out_of_tokens(SimpleNamespace(tokens=[0] * 222))
 
+    def test_stopped_early_needs_a_long_chunk_with_too_few_words(self) -> None:
+        def raw(seconds: float, words: int) -> SimpleNamespace:
+            return SimpleNamespace(start=0.0, end=seconds, text=" ".join(["हलो"] * words))
+
+        engine, _ = fake_engine()
+        assert engine.stopped_early(raw(10.6, 2))  # "sukoon sukoon" for ten seconds of speech
+        assert not engine.stopped_early(raw(10.6, 6))  # slow but plausible
+        assert not engine.stopped_early(raw(4.0, 1))  # a short chunk may be one word
+
+    def test_a_chunk_with_too_few_words_is_decoded_again_in_halves(self) -> None:
+        pipeline = TruncatingPipeline()  # first call: ten seconds, one word
+        engine, _ = fake_engine(pipeline=pipeline)
+
+        lines = list(engine.decode(SILENCE, engine.plan(SILENCE), "hi"))
+
+        assert len(pipeline.calls) == 2
+        halves = pipeline.calls[1]["clip_timestamps"]
+        assert halves[0]["start"] == 0.0 and halves[1]["end"] == 10.0 and halves[0]["end"] == halves[1]["start"]
+        assert [line.text for line in lines] == ["नमस्ते जी आपका स्वागत है", "धन्यवाद जी आपका दिन शुभ हो"]
+
     def test_a_chunk_that_fills_the_token_budget_is_decoded_again_in_halves(self) -> None:
         pipeline = TruncatingPipeline()
         engine, _ = fake_engine(pipeline=pipeline)
@@ -122,7 +142,7 @@ class TestDecode:
         assert len(halves) == 2
         assert halves[0]["start"] == 0.0 and halves[1]["end"] == 10.0
         assert halves[0]["end"] == halves[1]["start"]  # no second of the chunk is lost
-        assert [line.text for line in lines] == ["नमस्ते", "धन्यवाद"]
+        assert [line.text for line in lines] == ["नमस्ते जी आपका स्वागत है", "धन्यवाद जी आपका दिन शुभ हो"]
 
 
 class TestTranscribe:

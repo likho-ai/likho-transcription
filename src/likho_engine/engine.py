@@ -35,6 +35,11 @@ MAX_OUTPUT_TOKENS = 224
 HOTWORD_TOKENS = 160
 # A chunk shorter than this that still overflows the decoder is a repetition loop, not speech.
 MIN_SPLIT_SECONDS = 2.0
+# Whisper sometimes ends a chunk after its first words ("sukoon sukoon") and never writes the rest
+# ("hello? hello? hello?" for six more seconds). Speech is 2 to 3 words a second, so a chunk this long
+# that came back with fewer words than this a second is decoded again in two halves.
+SPARSE_CHUNK_SECONDS = 6.0
+MIN_WORDS_PER_SECOND = 0.5
 
 
 class StopRequested(Exception):  # noqa: N818 - a signal, not an error
@@ -230,6 +235,14 @@ class Engine:
                     "[%.1fs -> %.1fs] filled the decoder's token budget; decoding it in two parts", raw.start, raw.end
                 )
                 yield from self._decode(audio, loud, halve(Chunk(raw.start, raw.end), loud), language, hotwords)
+            elif self.stopped_early(raw):
+                log.warning(
+                    "[%.1fs -> %.1fs] only %d words for the whole chunk; decoding it in two parts",
+                    raw.start,
+                    raw.end,
+                    len(raw.text.split()),
+                )
+                yield from self._decode(audio, loud, halve(Chunk(raw.start, raw.end), loud), language, hotwords)
             else:
                 yield raw
 
@@ -264,6 +277,12 @@ class Engine:
         if hotwords not in self._budgets:
             self._budgets[hotwords] = token_budget(self.model, hotwords)
         return self._budgets[hotwords]
+
+    @staticmethod
+    def stopped_early(raw: Any) -> bool:
+        """True when a long chunk came back with far too few words for its length: Whisper stopped before its end."""
+        seconds = raw.end - raw.start
+        return seconds >= SPARSE_CHUNK_SECONDS and len(raw.text.split()) < MIN_WORDS_PER_SECOND * seconds
 
     def ran_out_of_tokens(self, raw: Any, hotwords: str | None = None) -> bool:
         """True when a chunk's text stopped at the token limit (measured: 224 tokens, 223 with a shorter max_length)."""

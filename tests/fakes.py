@@ -66,7 +66,7 @@ class TruncatingPipeline:
         if len(self.calls) == 1:
             segments = [SimpleNamespace(start=clips[0]["start"], end=clips[0]["end"], text=" नमस्ते ", tokens=[1, 2, 3])]
         else:
-            texts = [" नमस्ते ", " धन्यवाद "]
+            texts = [" नमस्ते जी आपका स्वागत है ", " धन्यवाद जी आपका दिन शुभ हो "]
             segments = [
                 SimpleNamespace(start=clip["start"], end=clip["end"], text=texts[i], tokens=[1])
                 for i, clip in enumerate(clips)

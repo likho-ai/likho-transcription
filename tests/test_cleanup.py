@@ -2,7 +2,7 @@
 
 import pytest
 
-from likho_engine.cleanup import collapse_repeats, is_invented
+from likho_engine.cleanup import collapse_repeats, echoes_hotwords, is_invented
 
 
 @pytest.mark.parametrize(
@@ -61,3 +61,17 @@ def test_a_line_the_model_rates_as_silence_is_invented() -> None:
 )
 def test_collapse_repeats(text: str, expected: str) -> None:
     assert collapse_repeats(text) == expected
+
+
+HOTWORDS = "हल्दी प्लस, ओटीपी, पिनकोड, लैंडमार्क"
+
+
+def test_a_long_stretch_of_glossary_words_alone_is_the_prompt_repeated() -> None:
+    assert echoes_hotwords("प्लस प्लस", HOTWORDS, 8.5)
+    assert echoes_hotwords("पिनकोड, लैंडमार्क, लैंडमार्क, पिनकोड", HOTWORDS, 6.0)
+
+
+def test_a_short_answer_or_a_sentence_with_other_words_is_kept() -> None:
+    assert not echoes_hotwords("ओटीपी", HOTWORDS, 3.0), "a short answer"
+    assert not echoes_hotwords("पिनकोड बताइए", HOTWORDS, 8.0), "other words are speech"
+    assert not echoes_hotwords("प्लस प्लस", None, 8.0), "no hotwords, nothing to echo"

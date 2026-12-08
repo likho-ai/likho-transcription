@@ -18,7 +18,7 @@ from faster_whisper.tokenizer import Tokenizer
 
 from likho_engine.audio import duration_seconds
 from likho_engine.chunking import Chunk, halve, loudness, plan_chunks
-from likho_engine.cleanup import is_invented
+from likho_engine.cleanup import echoes_hotwords, is_invented
 from likho_engine.config import LANGUAGE_CANDIDATES, SAMPLE_RATE, EngineSettings
 
 log = logging.getLogger(__name__)
@@ -208,6 +208,9 @@ class Engine:
                 continue
             if is_invented(text, getattr(raw, "no_speech_prob", 0.0), getattr(raw, "avg_logprob", 0.0)):
                 log.info("[%.1fs -> %.1fs] left out as invented: %s", raw.start, raw.end, text)
+                continue
+            if echoes_hotwords(text, hotwords, raw.end - raw.start):
+                log.info("[%.1fs -> %.1fs] left out as the hotword prompt repeated: %s", raw.start, raw.end, text)
                 continue
             yield Line(float(raw.start), float(raw.end), text)
 

@@ -19,6 +19,7 @@ NO_SPEECH_PROBABILITY = 0.6
 LOW_AVERAGE_LOGPROB = -1.0
 # A short line built around a video outro is an invention: calls do not ask anyone to subscribe.
 STOCK_LINE_WORDS = 8
+ECHO_SECONDS = 5.0  # a stretch of glossary words alone this long is the prompt repeated back
 _STOCK = re.compile(
     r"subscribe|सब्सक्राइब|सबस्क्राइब|thanks? (you )?for watching|देखने के लिए (धन्यवाद|शुक्रिया)"
     r"|like,? (and )?share|लाइक,? (और )?शेयर|बेल आइकन|bell icon",
@@ -31,6 +32,19 @@ def is_invented(text: str, no_speech_prob: float = 0.0, avg_logprob: float = 0.0
     if no_speech_prob > NO_SPEECH_PROBABILITY and avg_logprob < LOW_AVERAGE_LOGPROB:
         return True
     return len(text.split()) <= STOCK_LINE_WORDS and _STOCK.search(text) is not None
+
+
+def echoes_hotwords(text: str, hotwords: str | None, seconds: float) -> bool:
+    """True for a long stretch whose every word comes from the hotword prompt.
+
+    On weak audio Whisper repeats the prompt it was given ("प्लस प्लस", "पिनकोड, लैंडमार्क") instead of
+    speech. A real answer such as "OTP" is short; five seconds of nothing but glossary words is an echo.
+    """
+    if not hotwords or seconds < ECHO_SECONDS:
+        return False
+    known = {_normalise(word) for word in hotwords.split()}
+    words = [_normalise(word) for word in text.split()]
+    return bool(words) and all(word in known for word in words)
 
 
 def _normalise(token: str) -> str:

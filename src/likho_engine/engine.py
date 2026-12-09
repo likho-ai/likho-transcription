@@ -30,9 +30,10 @@ DETECTION_SECONDS = 30
 # fast Hindi in Devanagari, and the audio after the cut-off is silently dropped.
 MAX_OUTPUT_TOKENS = 224
 # Hotwords share the decoder's 448 positions with the text. faster-whisper cuts a longer prompt at
-# 223 tokens, mid-word and silently, and every prompt token is one less for the chunk's text.
-# Devanagari costs 6 to 13 tokens a name, so this holds about fifteen names.
-HOTWORD_TOKENS = 160
+# 223 tokens, mid-word and silently. The text gets 448 minus the prompt (hotwords plus about 6 control
+# tokens) but never more than MAX_OUTPUT_TOKENS, so up to 218 hotword tokens cost the text nothing;
+# 210 keeps a margin. Devanagari costs 6 to 20 tokens a name, so this holds about eighteen names.
+HOTWORD_TOKENS = 210
 # A chunk shorter than this that still overflows the decoder is a repetition loop, not speech.
 MIN_SPLIT_SECONDS = 2.0
 # Whisper sometimes ends a chunk after its first words ("sukoon sukoon") and never writes the rest

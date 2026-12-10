@@ -216,12 +216,20 @@ class Engine:
             yield Line(float(raw.start), float(raw.end), text)
 
     def _decode(
-        self, audio: np.ndarray, loud: np.ndarray, chunks: list[Chunk], language: str, hotwords: str | None
+        self,
+        audio: np.ndarray,
+        loud: np.ndarray,
+        chunks: list[Chunk],
+        language: str,
+        hotwords: str | None,
+        split_sparse: bool = True,
     ) -> Iterator[Any]:
         """Raw faster-whisper segments for the chunks, in order.
 
         A chunk that fills the whole token budget was cut off by the decoder, so it is
         decoded again as two halves (and those again, if needed) until every word is in.
+        A chunk with far too few words is decoded again as two halves once (split_sparse),
+        not again and again: near-silent halves make Whisper invent text.
         """
         if not chunks:
             return
@@ -238,15 +246,19 @@ class Engine:
                 log.warning(
                     "[%.1fs -> %.1fs] filled the decoder's token budget; decoding it in two parts", raw.start, raw.end
                 )
-                yield from self._decode(audio, loud, halve(Chunk(raw.start, raw.end), loud), language, hotwords)
-            elif self.stopped_early(raw):
+                yield from self._decode(
+                    audio, loud, halve(Chunk(raw.start, raw.end), loud), language, hotwords, split_sparse
+                )
+            elif split_sparse and self.stopped_early(raw):
                 log.warning(
                     "[%.1fs -> %.1fs] only %d words for the whole chunk; decoding it in two parts",
                     raw.start,
                     raw.end,
                     len(raw.text.split()),
                 )
-                yield from self._decode(audio, loud, halve(Chunk(raw.start, raw.end), loud), language, hotwords)
+                yield from self._decode(
+                    audio, loud, halve(Chunk(raw.start, raw.end), loud), language, hotwords, split_sparse=False
+                )
             else:
                 yield raw
 
@@ -284,9 +296,13 @@ class Engine:
 
     @staticmethod
     def stopped_early(raw: Any) -> bool:
-        """True when a long chunk came back with far too few words for its length: Whisper stopped before its end."""
+        """True when a long chunk came back with far too few words for its length: Whisper stopped before its end.
+
+        An empty chunk is Whisper hearing no speech (noise, hold music), not stopping early.
+        """
         seconds = raw.end - raw.start
-        return seconds >= SPARSE_CHUNK_SECONDS and len(raw.text.split()) < MIN_WORDS_PER_SECOND * seconds
+        words = len(raw.text.split())
+        return seconds >= SPARSE_CHUNK_SECONDS and 0 < words < MIN_WORDS_PER_SECOND * seconds
 
     def ran_out_of_tokens(self, raw: Any, hotwords: str | None = None) -> bool:
         """True when a chunk's text stopped at the token limit (measured: 224 tokens, 223 with a shorter max_length)."""

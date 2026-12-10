@@ -75,3 +75,10 @@ def test_a_short_answer_or_a_sentence_with_other_words_is_kept() -> None:
     assert not echoes_hotwords("ओटीपी", HOTWORDS, 3.0), "a short answer"
     assert not echoes_hotwords("पिनकोड बताइए", HOTWORDS, 8.0), "other words are speech"
     assert not echoes_hotwords("प्लस प्लस", None, 8.0), "no hotwords, nothing to echo"
+
+
+def test_one_name_alone_in_a_long_chunk_is_a_real_answer() -> None:
+    assert not echoes_hotwords("ओटीपी", HOTWORDS, 7.0)
+    assert not echoes_hotwords("हल्दी प्लस", HOTWORDS, 7.0), "a two-word name said once"
+    assert echoes_hotwords("हल्दी प्लस हल्दी प्लस", HOTWORDS, 7.0), "the same name over and over"
+    assert echoes_hotwords("ओटीपी पिनकोड", HOTWORDS, 7.0), "a list of names"

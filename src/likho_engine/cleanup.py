@@ -35,16 +35,27 @@ def is_invented(text: str, no_speech_prob: float = 0.0, avg_logprob: float = 0.0
 
 
 def echoes_hotwords(text: str, hotwords: str | None, seconds: float) -> bool:
-    """True for a long stretch whose every word comes from the hotword prompt.
+    """True for a long stretch that is nothing but the hotword prompt's names, two or more of them.
 
     On weak audio Whisper repeats the prompt it was given ("प्लस प्लस", "पिनकोड, लैंडमार्क") instead of
-    speech. A real answer such as "OTP" is short; five seconds of nothing but glossary words is an echo.
+    speech. One name alone ("ओटीपी", "कैश ऑन डिलीवरी") may be a real answer between pauses, so it is
+    kept; a list of names, or one name said again and again, over five seconds is an echo.
     """
     if not hotwords or seconds < ECHO_SECONDS:
         return False
-    known = {_normalise(word) for word in hotwords.split()}
-    words = [_normalise(word) for word in text.split()]
-    return bool(words) and all(word in known for word in words)
+    terms = {tuple(_normalise(w) for w in term.split()) for term in hotwords.split(",") if term.strip()}
+    words = {w for term in terms for w in term}
+    tokens = [w for w in (_normalise(t) for t in text.split()) if w]
+    if len(tokens) < 2 or any(token not in words for token in tokens):
+        return False
+    names, i = 0, 0
+    longest = max(len(term) for term in terms)
+    while i < len(tokens):
+        size = next((n for n in range(min(longest, len(tokens) - i), 0, -1) if tuple(tokens[i : i + n]) in terms), 0)
+        # A glossary word outside a whole name (e.g. the "प्लस" of "हल्दी प्लस") is the prompt in pieces.
+        i += size or 1
+        names += 1
+    return names >= 2
 
 
 def _normalise(token: str) -> str:

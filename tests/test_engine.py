@@ -118,6 +118,7 @@ class TestDecode:
         assert engine.stopped_early(raw(10.6, 2))  # "sukoon sukoon" for ten seconds of speech
         assert not engine.stopped_early(raw(10.6, 6))  # slow but plausible
         assert not engine.stopped_early(raw(4.0, 1))  # a short chunk may be one word
+        assert not engine.stopped_early(raw(12.0, 0))  # empty: no speech heard, not stopped early
 
     def test_a_chunk_with_too_few_words_is_decoded_again_in_halves(self) -> None:
         pipeline = TruncatingPipeline()  # first call: ten seconds, one word

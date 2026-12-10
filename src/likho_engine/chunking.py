@@ -105,12 +105,21 @@ def find_pause(loud: np.ndarray, lo: int, hi: int, target: int, level: float, mi
     return min(pauses, key=lambda sample: abs(sample - target)) if pauses else None
 
 
-def quietest_sample(loud: np.ndarray, lo: int, hi: int) -> int:
-    """The start of the quietest frame in samples [lo, hi); the middle when no whole frame fits."""
+def quietest_sample(loud: np.ndarray, lo: int, hi: int, target: int | None = None) -> int:
+    """The start of the quietest frame in samples [lo, hi); the middle when no whole frame fits.
+
+    Equally quiet frames (flat audio, digital silence) are told apart by their distance to target
+    (the middle of [lo, hi) when none is given), not by argmin's first index at the window's edge.
+    """
     first, last = _frames(lo, hi)
     if last <= first:
         return (lo + hi) // 2
-    return int(first + np.argmin(loud[first:last])) * FRAME
+    window = loud[first:last]
+    centre = (target if target is not None else (lo + hi) // 2) / FRAME
+    # A nudge far below any real difference in loudness: it only decides between ties.
+    eps = 1e-9 * max(float(np.max(window)), 1e-12)
+    score = window + eps * np.abs(np.arange(first, last) - centre)
+    return int(first + np.argmin(score)) * FRAME
 
 
 def cut_point(loud: np.ndarray, lo: int, hi: int, target: int, level: float, wide: Samples | None = None) -> int:
@@ -124,7 +133,7 @@ def cut_point(loud: np.ndarray, lo: int, hi: int, target: int, level: float, wid
         pause = find_pause(loud, low, high, target, level, min_frames)
         if pause is not None:
             return pause
-    return quietest_sample(loud, lo, hi)
+    return quietest_sample(loud, lo, hi, target)
 
 
 def split_evenly(region: Samples, chunk_samples: int, loud: np.ndarray) -> list[Samples]:

@@ -34,8 +34,19 @@ def test_quietest_sample_is_frame_aligned_and_inside_the_window() -> None:
     loud[42] = 0.0
 
     assert quietest_sample(loud, 30 * FRAME, 60 * FRAME) == 42 * FRAME
-    assert quietest_sample(loud, 45 * FRAME, 60 * FRAME) == 45 * FRAME  # 42 is outside the window
+    # 42 is outside the window; the rest tie, so the frame nearest the window's middle wins
+    assert quietest_sample(loud, 45 * FRAME, 60 * FRAME) == 52 * FRAME
     assert quietest_sample(loud, 100, 200) == 150  # no whole frame fits: the middle
+
+
+def test_quietest_sample_breaks_ties_towards_the_target() -> None:
+    flat = np.full(100, 0.3)
+
+    assert quietest_sample(flat, 10 * FRAME, 90 * FRAME, target=70 * FRAME) == 70 * FRAME
+    assert quietest_sample(flat, 10 * FRAME, 90 * FRAME, target=0) == 10 * FRAME  # nearest frame inside
+    # a frame that is really quieter still wins over the tie-break
+    flat[12] = 0.29
+    assert quietest_sample(flat, 10 * FRAME, 90 * FRAME, target=70 * FRAME) == 12 * FRAME
 
 
 def test_cut_point_prefers_a_pause_to_a_lone_quiet_frame() -> None:
@@ -119,6 +130,13 @@ def test_halve_always_gives_two_pieces_even_without_a_pause() -> None:
     assert len(halves) == 2
     assert halves[0].start == 2.0 and halves[1].end == 12.0
     assert 4.5 <= halves[0].end <= 9.5
+
+
+@pytest.mark.parametrize("level", [0.0, 0.25])  # digital silence, and a steady tone with no pause in it
+def test_halve_cuts_flat_audio_in_the_middle_not_at_the_window_edge(level: float) -> None:
+    halves = halve(Chunk(2.0, 12.0), loudness(np.full(SAMPLE_RATE * 12, level, dtype=np.float32)))
+
+    assert halves[0].end == pytest.approx(7.0, abs=FRAME / SAMPLE_RATE)
 
 
 def test_plan_chunks_keeps_detected_speech_and_splits_long_stretches(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -206,9 +206,17 @@ class TranscriptionServicer(transcription_pb2_grpc.TranscriptionServiceServicer)
         if not document.get("transliterated", True):
             await context.abort(grpc.StatusCode.FAILED_PRECONDITION, "this transcript has no Hinglish layer to rebuild")
         lines = document["segments"]
-        texts, version = await self._language.to_roman(
-            document["workspace_id"], [line["text_script"] for line in lines]
-        )
+        # No fallback here: the built-in rules alone would store a worse latest version (vocabulary 0).
+        try:
+            texts, version = await self._language.to_roman(
+                document["workspace_id"], [line["text_script"] for line in lines], strict=True
+            )
+        except grpc.aio.AioRpcError as error:
+            if error.code() not in (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED):
+                raise
+            await context.abort(
+                grpc.StatusCode.UNAVAILABLE, "likho-language is not reachable; try re-transliterating later"
+            )
         rebuilt = {key: value for key, value in document.items() if key not in ("_id", "version", "created_at")}
         rebuilt["job_id"] = ""
         rebuilt["vocabulary_version"] = version

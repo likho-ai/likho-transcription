@@ -15,6 +15,22 @@ from tests.fakes import FakePipeline, TruncatingPipeline, fake_engine, write_sil
 SILENCE = np.zeros(SAMPLE_RATE * 10, dtype=np.float32)
 
 
+class EchoPipeline:
+    """Writes the same text for every clip it is given, over the whole clip."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.calls: list[dict] = []
+
+    def transcribe(self, audio: object, **kwargs: object) -> tuple[object, None]:
+        self.calls.append(kwargs)
+        clips = kwargs["clip_timestamps"]
+        assert isinstance(clips, list)
+        return iter(
+            [SimpleNamespace(start=c["start"], end=c["end"], text=self.text, tokens=[1, 2]) for c in clips]
+        ), None
+
+
 def test_resolve_device_auto_picks_a_concrete_pair() -> None:
     device, compute_type = resolve_device("auto", "auto")
     assert (device, compute_type) in {("cpu", "int8"), ("cuda", "float16")}
@@ -131,6 +147,26 @@ class TestDecode:
         assert halves[0]["start"] == 0.0 and halves[1]["end"] == 10.0 and halves[0]["end"] == halves[1]["start"]
         assert [line.text for line in lines] == ["नमस्ते जी आपका स्वागत है", "धन्यवाद जी आपका दिन शुभ हो"]
 
+    def test_a_hotword_echo_on_a_long_chunk_is_dropped_not_halved(self) -> None:
+        # 8.5 s holding only "पिनकोड, लैंडमार्क": too few words, but it is the prompt repeated back.
+        # Halved, each 4.25 s half would be too short to count as an echo and would stay in.
+        audio = np.zeros(int(SAMPLE_RATE * 8.5), dtype=np.float32)
+        pipeline = EchoPipeline(" पिनकोड, लैंडमार्क ")
+        engine, _ = fake_engine(pipeline=pipeline)
+
+        lines = list(engine.decode(audio, engine.plan(audio), "hi", hotwords="पिनकोड, लैंडमार्क, ओटीपी"))
+
+        assert lines == []
+        assert len(pipeline.calls) == 1  # not decoded again in halves
+
+    def test_an_invented_line_on_a_long_chunk_is_dropped_not_halved(self) -> None:
+        audio = np.zeros(int(SAMPLE_RATE * 8.5), dtype=np.float32)
+        pipeline = EchoPipeline(" सब्सक्राइब कर दो ")
+        engine, _ = fake_engine(pipeline=pipeline)
+
+        assert list(engine.decode(audio, engine.plan(audio), "hi")) == []
+        assert len(pipeline.calls) == 1
+
     def test_a_chunk_that_fills_the_token_budget_is_decoded_again_in_halves(self) -> None:
         pipeline = TruncatingPipeline()
         engine, _ = fake_engine(pipeline=pipeline)
@@ -177,7 +213,20 @@ class TestTranscribe:
         assert transcript.transliterated is False
         assert transcript.segments[0].text_script == transcript.segments[0].text_roman == "Thank you for calling"
 
-    @pytest.mark.parametrize(("forced", "decoded", "transliterated"), [("hi", "hi", True), ("en", "en", False)])
+    @pytest.mark.parametrize(
+        ("forced", "decoded", "transliterated"),
+        [
+            ("hi", "hi", True),
+            ("mr", "mr", True),
+            ("ne", "ne", True),
+            ("en", "en", False),
+            # the Hinglish rules read Devanagari only: other scripts are left as decoded
+            ("ur", "ur", False),
+            ("pa", "pa", False),
+            ("bn", "bn", False),
+            ("ta", "ta", False),
+        ],
+    )
     def test_a_forced_language_overrides_the_detection(
         self, tmp_path: Path, forced: str, decoded: str, transliterated: bool
     ) -> None:

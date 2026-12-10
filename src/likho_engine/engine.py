@@ -249,7 +249,9 @@ class Engine:
                 yield from self._decode(
                     audio, loud, halve(Chunk(raw.start, raw.end), loud), language, hotwords, split_sparse
                 )
-            elif split_sparse and self.stopped_early(raw):
+            elif split_sparse and self.stopped_early(raw) and not self._dropped(raw, hotwords):
+                # A prompt echo or an invented line is left as it is so decode() drops it: halved,
+                # each half is too short to be recognised as an echo and the echo would stay.
                 log.warning(
                     "[%.1fs -> %.1fs] only %d words for the whole chunk; decoding it in two parts",
                     raw.start,
@@ -293,6 +295,14 @@ class Engine:
         if hotwords not in self._budgets:
             self._budgets[hotwords] = token_budget(self.model, hotwords)
         return self._budgets[hotwords]
+
+    @staticmethod
+    def _dropped(raw: Any, hotwords: str | None) -> bool:
+        """True for a segment decode() leaves out: invented, or the hotword prompt repeated back."""
+        text = raw.text.strip()
+        return is_invented(
+            text, getattr(raw, "no_speech_prob", 0.0), getattr(raw, "avg_logprob", 0.0)
+        ) or echoes_hotwords(text, hotwords, raw.end - raw.start)
 
     @staticmethod
     def stopped_early(raw: Any) -> bool:

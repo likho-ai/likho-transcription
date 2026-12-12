@@ -30,10 +30,15 @@ from nats.js.api import ConsumerConfig, DeliverPolicy
 
 from likho_engine import Engine, EngineSettings
 from likho_transcription.__main__ import serve
+from likho_transcription.events import JOB_STREAM
 from likho_transcription.ids import new_id
 from likho_transcription.settings import Settings
 from likho_transcription.store import TranscriptStore
 from tests.fakes import FakeModel, FakePipeline, write_silent_wav
+
+# The tests read no .env file: what they need they set themselves, so the settings of this
+# machine (.env.development.local: another default model, more threads) cannot change them.
+Settings.model_config["env_file"] = None
 
 WATCHED = (
     "likho.transcription.started",
@@ -57,6 +62,18 @@ def _reachable(host: str, port: int) -> bool:
             return True
     except OSError:
         return False
+
+
+async def _worker_running(nats_url: str) -> bool:
+    """Whether a worker is waiting for jobs on the stack's shared job queue (never on a fresh stack, as in CI)."""
+    connection = await nats.connect(nats_url, connect_timeout=10)
+    try:
+        info = await connection.jetstream().consumer_info(JOB_STREAM, Settings.model_fields["job_durable"].default)
+    except nats.js.errors.NotFoundError:
+        return False
+    finally:
+        await connection.close()
+    return bool(info.num_waiting)
 
 
 class FakeLanguage(language_pb2_grpc.LanguageServiceServicer):
@@ -209,6 +226,7 @@ async def platform(tmp_path_factory: pytest.TempPathFactory) -> AsyncIterator[Pl
         job_retry_delay_seconds=0.2,
         job_heartbeat_seconds=0.5,
         ml_grpc_addr="",  # the settings' default model; test_defaults.py covers the registry
+        default_model="turbo",  # the tests expect it, whatever DEFAULT_MODEL says on this machine
         log_level="WARNING",
     )
     mongo_host, mongo_port = settings.mongo_url.split("//", 1)[1].split("/")[0].split(":")
@@ -223,6 +241,13 @@ async def platform(tmp_path_factory: pytest.TempPathFactory) -> AsyncIterator[Pl
         if os.environ.get("LIKHO_REQUIRE_STACK") == "1":
             pytest.fail(message)
         pytest.skip(message)
+    if await _worker_running(settings.nats_url):
+        # The jobs the tests publish are real jobs on the shared queue: a worker of the stack takes
+        # them as well, fails them against the real likho-media and reports that for the tests' jobs.
+        pytest.fail(
+            "a likho-transcription worker is taking jobs on this stack and would take the tests' jobs too; "
+            "stop it while the tests run (likho-infra: the dev service on port 4020)"
+        )
 
     # Audio files, served over HTTP the way presigned links are.
     files = tmp_path_factory.mktemp("media")
@@ -251,7 +276,9 @@ async def platform(tmp_path_factory: pytest.TempPathFactory) -> AsyncIterator[Pl
             pipeline=pipeline,
         )
 
-    connection = await nats.connect(settings.nats_url)
+    # More than the default 2 s: on Windows "localhost" is tried as ::1 first, which takes 2 s to
+    # be refused (the stack listens on 127.0.0.1 only).
+    connection = await nats.connect(settings.nats_url, connect_timeout=10)
     js = connection.jetstream()
     subscriptions = {
         subject: await js.subscribe(subject, config=ConsumerConfig(deliver_policy=DeliverPolicy.NEW))

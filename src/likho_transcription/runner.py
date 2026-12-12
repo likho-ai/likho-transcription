@@ -14,6 +14,7 @@ from typing import Any
 from likho_engine import Decision, Detection, Engine, EngineSettings, Segment, StopRequested, Transcript, transcribe
 from likho_engine.audio import load_audio
 from likho_engine.config import MODEL_CHOICES
+from likho_engine.transcript import SCRIPTS
 from likho_transcription.defaults import RegistryDefault
 from likho_transcription.errors import JobCancelled, JobError
 from likho_transcription.gateways import LanguageGateway, MediaGateway
@@ -24,8 +25,6 @@ from likho_transcription.store import Document, TranscriptStore
 log = logging.getLogger(__name__)
 
 ENGINE_NAME = "faster-whisper"
-# The script each decoded language is written in (layer 1).
-SCRIPTS = {"hi": "devanagari", "mr": "devanagari", "ne": "devanagari", "ur": "arabic"}
 
 EngineFactory = Callable[[str], Engine]
 OnStarted = Callable[[float, Detection, Decision], Awaitable[None]]
@@ -65,6 +64,8 @@ class EngineProvider:
                 device=self._settings.device,
                 compute_type=self._settings.compute_type,
                 cpu_threads=self._settings.cpu_threads,
+                batch_size=self._settings.batch_size,
+                min_speech_seconds=self._settings.min_speech_seconds,
             )
         )
 
@@ -233,7 +234,11 @@ class JobRunner:
                 if kind == "started" and on_started is not None:
                     await on_started(*payload)
                 elif kind == "segment" and on_segment is not None:
-                    await on_segment(payload, total)
+                    # Live lines are best-effort: a failed publish must not cost the finished transcript.
+                    try:
+                        await on_segment(payload, total)
+                    except Exception:
+                        log.exception("job %s: line %d could not be sent live", job.job_id, payload.index)
 
         pumping = asyncio.create_task(pump())
         try:

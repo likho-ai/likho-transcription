@@ -78,8 +78,11 @@ class LanguageGateway:
         self._up()
         return list(reply.terms)
 
-    async def to_roman(self, workspace_id: str, texts: list[str]) -> tuple[list[str], int]:
-        """The Hinglish for each text, and the version of the vocabulary that was applied (0 = built-in rules only)."""
+    async def to_roman(self, workspace_id: str, texts: list[str], *, strict: bool = False) -> tuple[list[str], int]:
+        """The Hinglish for each text, and the version of the vocabulary that was applied (0 = built-in rules only).
+
+        strict: when likho-language is down, raise its error instead of falling back to the built-in rules.
+        """
         if not texts:
             return [], 0
         request = language_pb2.TransliterateBatchRequest(
@@ -88,7 +91,7 @@ class LanguageGateway:
         try:
             reply = await self._stub.TransliterateBatch(request, timeout=self._timeout)
         except grpc.aio.AioRpcError as error:
-            if self._down(error):
+            if not strict and self._down(error):
                 return [self._fallback.text(text) for text in texts], 0
             raise
         self._up()

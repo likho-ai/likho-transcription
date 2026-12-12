@@ -77,6 +77,12 @@ def build_parser() -> argparse.ArgumentParser:
     chunking.add_argument("--chunk-seconds", type=int, default=defaults.chunk_seconds)
     chunking.add_argument("--speech-threshold", type=float, default=defaults.speech_threshold)
     chunking.add_argument("--skip-silence-seconds", type=float, default=defaults.skip_silence_seconds)
+    chunking.add_argument(
+        "--min-speech-seconds",
+        type=float,
+        default=defaults.min_speech_seconds,
+        help="leave a recording with less speech than this undecoded (0 = decode everything)",
+    )
 
     vocab = parser.add_argument_group("vocabulary")
     vocab.add_argument("--glossary", type=Path, help="names to listen for, one per line (default: ./glossary.txt)")
@@ -106,6 +112,7 @@ def engine_settings(args: argparse.Namespace) -> EngineSettings:
         chunk_seconds=args.chunk_seconds,
         speech_threshold=args.speech_threshold,
         skip_silence_seconds=args.skip_silence_seconds,
+        min_speech_seconds=args.min_speech_seconds,
         limit_seconds=args.limit_seconds,
     )
 

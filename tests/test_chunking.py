@@ -34,8 +34,19 @@ def test_quietest_sample_is_frame_aligned_and_inside_the_window() -> None:
     loud[42] = 0.0
 
     assert quietest_sample(loud, 30 * FRAME, 60 * FRAME) == 42 * FRAME
-    assert quietest_sample(loud, 45 * FRAME, 60 * FRAME) == 45 * FRAME  # 42 is outside the window
+    # 42 is outside the window; the rest tie, so the frame nearest the window's middle wins
+    assert quietest_sample(loud, 45 * FRAME, 60 * FRAME) == 52 * FRAME
     assert quietest_sample(loud, 100, 200) == 150  # no whole frame fits: the middle
+
+
+def test_quietest_sample_breaks_ties_towards_the_target() -> None:
+    flat = np.full(100, 0.3)
+
+    assert quietest_sample(flat, 10 * FRAME, 90 * FRAME, target=70 * FRAME) == 70 * FRAME
+    assert quietest_sample(flat, 10 * FRAME, 90 * FRAME, target=0) == 10 * FRAME  # nearest frame inside
+    # a frame that is really quieter still wins over the tie-break
+    flat[12] = 0.29
+    assert quietest_sample(flat, 10 * FRAME, 90 * FRAME, target=70 * FRAME) == 12 * FRAME
 
 
 def test_cut_point_prefers_a_pause_to_a_lone_quiet_frame() -> None:
@@ -121,6 +132,13 @@ def test_halve_always_gives_two_pieces_even_without_a_pause() -> None:
     assert 4.5 <= halves[0].end <= 9.5
 
 
+@pytest.mark.parametrize("level", [0.0, 0.25])  # digital silence, and a steady tone with no pause in it
+def test_halve_cuts_flat_audio_in_the_middle_not_at_the_window_edge(level: float) -> None:
+    halves = halve(Chunk(2.0, 12.0), loudness(np.full(SAMPLE_RATE * 12, level, dtype=np.float32)))
+
+    assert halves[0].end == pytest.approx(7.0, abs=FRAME / SAMPLE_RATE)
+
+
 def test_plan_chunks_keeps_detected_speech_and_splits_long_stretches(monkeypatch: pytest.MonkeyPatch) -> None:
     audio = noise_with_gaps(40.0, [(5.0, 10.0), (23.0, 23.2)])
     regions = [(0, 5 * SAMPLE_RATE), (10 * SAMPLE_RATE, 40 * SAMPLE_RATE)]
@@ -136,10 +154,32 @@ def test_plan_chunks_keeps_detected_speech_and_splits_long_stretches(monkeypatch
     assert all(chunks[i].end == chunks[i + 1].start for i in range(1, len(chunks) - 1))
 
 
-def test_plan_chunks_decodes_everything_when_no_speech_is_found() -> None:
+def test_plan_chunks_decodes_everything_when_no_speech_is_found_and_no_minimum_is_set() -> None:
     silence = np.zeros(SAMPLE_RATE * 4, dtype=np.float32)  # the real voice detector runs on this
 
     assert plan_chunks(silence, 15, 0.3, 3.0) == [Chunk(0.0, 4.0)]
+
+
+def test_plan_chunks_leaves_a_recording_without_speech_undecoded() -> None:
+    silence = np.zeros(SAMPLE_RATE * 4, dtype=np.float32)
+
+    assert plan_chunks(silence, 15, 0.3, 3.0, min_speech_seconds=2.0) == []
+
+
+def test_plan_chunks_leaves_a_recording_with_too_little_speech_undecoded(monkeypatch: pytest.MonkeyPatch) -> None:
+    audio = noise_with_gaps(30.0, [])
+    blips = [(0, int(0.5 * SAMPLE_RATE)), (20 * SAMPLE_RATE, int(21.2 * SAMPLE_RATE))]  # 1.7 s in all
+    monkeypatch.setattr(chunking, "speech_regions", lambda audio, threshold, skip: blips)
+
+    assert plan_chunks(audio, 15, 0.3, 3.0, min_speech_seconds=2.0) == []
+
+
+def test_plan_chunks_keeps_a_recording_with_enough_speech(monkeypatch: pytest.MonkeyPatch) -> None:
+    audio = noise_with_gaps(30.0, [])
+    regions = [(5 * SAMPLE_RATE, 8 * SAMPLE_RATE)]  # 3 s
+    monkeypatch.setattr(chunking, "speech_regions", lambda audio, threshold, skip: regions)
+
+    assert plan_chunks(audio, 15, 0.3, 3.0, min_speech_seconds=2.0) == [Chunk(5.0, 8.0)]
 
 
 def test_plan_chunks_of_empty_audio_is_empty() -> None:

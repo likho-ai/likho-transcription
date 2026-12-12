@@ -21,6 +21,8 @@ from likho_engine.engine import Detection, Engine
 
 # English calls are left as they are when the model is at least this sure.
 ENGLISH_THRESHOLD = 0.80
+# The script each decoded language is written in (layer 1); anything else is Latin.
+SCRIPTS = {"hi": "devanagari", "mr": "devanagari", "ne": "devanagari", "ur": "arabic"}
 
 
 @dataclass(frozen=True)
@@ -121,13 +123,16 @@ def transcribe(
 
     detection = engine.detect(audio)
     forced = force_language if force_language and force_language != "auto" else None
-    # A forced language is decoded as asked; only English is left untransliterated.
-    decision = Decision(forced, transliterate=forced != "en") if forced else language.decide(detection)
+    # A forced language is decoded as asked; the Hinglish rules read Devanagari only, so a
+    # language written in another script (en, ur, pa, bn, ta, ...) is left untransliterated.
+    decision = (
+        Decision(forced, transliterate=SCRIPTS.get(forced) == "devanagari") if forced else language.decide(detection)
+    )
     if on_start is not None:
         on_start(audio_seconds, detection, decision)
 
     plan = engine.plan(audio)
-    hotwords = ", ".join(language.hotwords(decision.decode_as)) or None
+    hotwords = engine.fit_hotwords(language.hotwords(decision.decode_as))
 
     segments: list[Segment] = []
     for line in engine.decode(audio, plan, decision.decode_as, hotwords, should_stop):

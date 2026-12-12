@@ -15,6 +15,22 @@ from tests.fakes import FakePipeline, TruncatingPipeline, fake_engine, write_sil
 SILENCE = np.zeros(SAMPLE_RATE * 10, dtype=np.float32)
 
 
+class EchoPipeline:
+    """Writes the same text for every clip it is given, over the whole clip."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.calls: list[dict] = []
+
+    def transcribe(self, audio: object, **kwargs: object) -> tuple[object, None]:
+        self.calls.append(kwargs)
+        clips = kwargs["clip_timestamps"]
+        assert isinstance(clips, list)
+        return iter(
+            [SimpleNamespace(start=c["start"], end=c["end"], text=self.text, tokens=[1, 2]) for c in clips]
+        ), None
+
+
 def test_resolve_device_auto_picks_a_concrete_pair() -> None:
     device, compute_type = resolve_device("auto", "auto")
     assert (device, compute_type) in {("cpu", "int8"), ("cuda", "float16")}
@@ -22,7 +38,14 @@ def test_resolve_device_auto_picks_a_concrete_pair() -> None:
 
 
 @pytest.mark.parametrize(
-    "bad", [{"chunk_seconds": 0}, {"chunk_seconds": 31}, {"speech_threshold": 1.0}, {"batch_size": 0}]
+    "bad",
+    [
+        {"chunk_seconds": 0},
+        {"chunk_seconds": 31},
+        {"speech_threshold": 1.0},
+        {"batch_size": 0},
+        {"min_speech_seconds": -1},
+    ],
 )
 def test_settings_reject_values_that_would_lose_speech(bad: dict) -> None:
     with pytest.raises(ValueError):
@@ -60,7 +83,7 @@ def test_default_decision(language: str, probability: float, expected: Decision)
 
 class TestDecode:
     def test_passes_the_plan_and_the_settings_to_the_pipeline(self) -> None:
-        engine, pipeline = fake_engine(settings=EngineSettings(beam_size=3))
+        engine, pipeline = fake_engine(settings=EngineSettings(beam_size=3, min_speech_seconds=0.0))
         plan = engine.plan(SILENCE)
         lines = list(engine.decode(SILENCE, plan, "hi", hotwords="त्रिफला"))
 
@@ -75,6 +98,13 @@ class TestDecode:
     def test_empty_lines_are_dropped(self) -> None:
         engine, _ = fake_engine(pipeline=FakePipeline([(0.0, 1.0, "   "), (1.0, 2.0, " ठीक है ")]))
         assert [line.text for line in engine.decode(SILENCE, engine.plan(SILENCE), "hi")] == ["ठीक है"]
+
+    def test_invented_lines_are_dropped(self) -> None:
+        engine, _ = fake_engine(
+            pipeline=FakePipeline([(0.0, 1.0, "सब्सक्राइब कर दो"), (1.0, 2.0, "पिनकोड बताइए"), (2.0, 3.0, "धन्यवाद")])
+        )
+        lines = [line.text for line in engine.decode(SILENCE, engine.plan(SILENCE), "hi")]
+        assert lines == ["पिनकोड बताइए", "धन्यवाद"]
 
     def test_stops_between_lines_when_asked(self) -> None:
         engine, _ = fake_engine()
@@ -96,6 +126,47 @@ class TestDecode:
         assert engine.ran_out_of_tokens(SimpleNamespace(tokens=[0] * 223))  # seen with a shorter max_length
         assert not engine.ran_out_of_tokens(SimpleNamespace(tokens=[0] * 222))
 
+    def test_stopped_early_needs_a_long_chunk_with_too_few_words(self) -> None:
+        def raw(seconds: float, words: int) -> SimpleNamespace:
+            return SimpleNamespace(start=0.0, end=seconds, text=" ".join(["हलो"] * words))
+
+        engine, _ = fake_engine()
+        assert engine.stopped_early(raw(10.6, 2))  # "sukoon sukoon" for ten seconds of speech
+        assert not engine.stopped_early(raw(10.6, 6))  # slow but plausible
+        assert not engine.stopped_early(raw(4.0, 1))  # a short chunk may be one word
+        assert not engine.stopped_early(raw(12.0, 0))  # empty: no speech heard, not stopped early
+
+    def test_a_chunk_with_too_few_words_is_decoded_again_in_halves(self) -> None:
+        pipeline = TruncatingPipeline()  # first call: ten seconds, one word
+        engine, _ = fake_engine(pipeline=pipeline)
+
+        lines = list(engine.decode(SILENCE, engine.plan(SILENCE), "hi"))
+
+        assert len(pipeline.calls) == 2
+        halves = pipeline.calls[1]["clip_timestamps"]
+        assert halves[0]["start"] == 0.0 and halves[1]["end"] == 10.0 and halves[0]["end"] == halves[1]["start"]
+        assert [line.text for line in lines] == ["नमस्ते जी आपका स्वागत है", "धन्यवाद जी आपका दिन शुभ हो"]
+
+    def test_a_hotword_echo_on_a_long_chunk_is_dropped_not_halved(self) -> None:
+        # 8.5 s holding only "पिनकोड, लैंडमार्क": too few words, but it is the prompt repeated back.
+        # Halved, each 4.25 s half would be too short to count as an echo and would stay in.
+        audio = np.zeros(int(SAMPLE_RATE * 8.5), dtype=np.float32)
+        pipeline = EchoPipeline(" पिनकोड, लैंडमार्क ")
+        engine, _ = fake_engine(pipeline=pipeline)
+
+        lines = list(engine.decode(audio, engine.plan(audio), "hi", hotwords="पिनकोड, लैंडमार्क, ओटीपी"))
+
+        assert lines == []
+        assert len(pipeline.calls) == 1  # not decoded again in halves
+
+    def test_an_invented_line_on_a_long_chunk_is_dropped_not_halved(self) -> None:
+        audio = np.zeros(int(SAMPLE_RATE * 8.5), dtype=np.float32)
+        pipeline = EchoPipeline(" सब्सक्राइब कर दो ")
+        engine, _ = fake_engine(pipeline=pipeline)
+
+        assert list(engine.decode(audio, engine.plan(audio), "hi")) == []
+        assert len(pipeline.calls) == 1
+
     def test_a_chunk_that_fills_the_token_budget_is_decoded_again_in_halves(self) -> None:
         pipeline = TruncatingPipeline()
         engine, _ = fake_engine(pipeline=pipeline)
@@ -108,7 +179,7 @@ class TestDecode:
         assert len(halves) == 2
         assert halves[0]["start"] == 0.0 and halves[1]["end"] == 10.0
         assert halves[0]["end"] == halves[1]["start"]  # no second of the chunk is lost
-        assert [line.text for line in lines] == ["नमस्ते", "धन्यवाद"]
+        assert [line.text for line in lines] == ["नमस्ते जी आपका स्वागत है", "धन्यवाद जी आपका दिन शुभ हो"]
 
 
 class TestTranscribe:
@@ -142,7 +213,20 @@ class TestTranscribe:
         assert transcript.transliterated is False
         assert transcript.segments[0].text_script == transcript.segments[0].text_roman == "Thank you for calling"
 
-    @pytest.mark.parametrize(("forced", "decoded", "transliterated"), [("hi", "hi", True), ("en", "en", False)])
+    @pytest.mark.parametrize(
+        ("forced", "decoded", "transliterated"),
+        [
+            ("hi", "hi", True),
+            ("mr", "mr", True),
+            ("ne", "ne", True),
+            ("en", "en", False),
+            # the Hinglish rules read Devanagari only: other scripts are left as decoded
+            ("ur", "ur", False),
+            ("pa", "pa", False),
+            ("bn", "bn", False),
+            ("ta", "ta", False),
+        ],
+    )
     def test_a_forced_language_overrides_the_detection(
         self, tmp_path: Path, forced: str, decoded: str, transliterated: bool
     ) -> None:
@@ -194,3 +278,27 @@ class TestTranscribe:
                 should_stop=lambda: len(seen) >= 1,
             )
         assert len(seen) == 1
+
+
+class CharTokenizer:
+    """One token per character: enough to see where the hotword prompt is cut."""
+
+    def encode(self, text: str, add_special_tokens: bool = True) -> SimpleNamespace:
+        return SimpleNamespace(ids=list(text))
+
+
+def test_hotwords_keep_whole_names_while_they_fit(caplog: pytest.LogCaptureFixture) -> None:
+    engine, _ = fake_engine()
+    engine.model.hf_tokenizer = CharTokenizer()
+    # " aaaa, bbbb" is 11 characters; adding ", cccc" makes 17.
+    assert engine.fit_hotwords(["aaaa", "bbbb", "cccc"], max_tokens=16) == "aaaa, bbbb"
+    assert "left out: cccc" in caplog.text
+    assert engine.fit_hotwords(["aaaa", "bbbb"], max_tokens=16) == "aaaa, bbbb"
+    assert engine.fit_hotwords(["toolongname"], max_tokens=5) is None
+    assert engine.fit_hotwords(["", "  "]) is None
+
+
+def test_hotwords_pass_whole_without_a_tokenizer() -> None:
+    engine, _ = fake_engine()
+    assert engine.fit_hotwords(["त्रिफला", "नीम"]) == "त्रिफला, नीम"
+    assert engine.fit_hotwords([]) is None

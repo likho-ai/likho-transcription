@@ -7,7 +7,7 @@ It knows nothing about Hinglish: turning that text into Roman letters is the cal
 
 import logging
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -18,6 +18,7 @@ from faster_whisper.tokenizer import Tokenizer
 
 from likho_engine.audio import duration_seconds
 from likho_engine.chunking import Chunk, halve, loudness, plan_chunks
+from likho_engine.cleanup import echoes_hotwords, is_invented
 from likho_engine.config import LANGUAGE_CANDIDATES, SAMPLE_RATE, EngineSettings
 
 log = logging.getLogger(__name__)
@@ -28,8 +29,18 @@ DETECTION_SECONDS = 30
 # OpenAI's sample_len) whatever max_length or max_new_tokens say. That is about 13 s of
 # fast Hindi in Devanagari, and the audio after the cut-off is silently dropped.
 MAX_OUTPUT_TOKENS = 224
+# Hotwords share the decoder's 448 positions with the text. faster-whisper cuts a longer prompt at
+# 223 tokens, mid-word and silently. The text gets 448 minus the prompt (hotwords plus about 6 control
+# tokens) but never more than MAX_OUTPUT_TOKENS, so up to 218 hotword tokens cost the text nothing;
+# 210 keeps a margin. Devanagari costs 6 to 20 tokens a name, so this holds about eighteen names.
+HOTWORD_TOKENS = 210
 # A chunk shorter than this that still overflows the decoder is a repetition loop, not speech.
 MIN_SPLIT_SECONDS = 2.0
+# Whisper sometimes ends a chunk after its first words ("sukoon sukoon") and never writes the rest
+# ("hello? hello? hello?" for six more seconds). Speech is 2 to 3 words a second, so a chunk this long
+# that came back with fewer words than this a second is decoded again in two halves.
+SPARSE_CHUNK_SECONDS = 6.0
+MIN_WORDS_PER_SECOND = 0.5
 
 
 class StopRequested(Exception):  # noqa: N818 - a signal, not an error
@@ -172,6 +183,7 @@ class Engine:
             self.settings.chunk_seconds,
             self.settings.speech_threshold,
             self.settings.skip_silence_seconds,
+            min_speech_seconds=self.settings.min_speech_seconds,
         )
         return ChunkPlan(tuple(chunks), duration_seconds(audio))
 
@@ -193,16 +205,31 @@ class Engine:
             if should_stop is not None and should_stop():
                 raise StopRequested
             text = raw.text.strip()
-            if text:
-                yield Line(float(raw.start), float(raw.end), text)
+            if not text:
+                continue
+            if is_invented(text, getattr(raw, "no_speech_prob", 0.0), getattr(raw, "avg_logprob", 0.0)):
+                log.info("[%.1fs -> %.1fs] left out as invented: %s", raw.start, raw.end, text)
+                continue
+            if echoes_hotwords(text, hotwords, raw.end - raw.start):
+                log.info("[%.1fs -> %.1fs] left out as the hotword prompt repeated: %s", raw.start, raw.end, text)
+                continue
+            yield Line(float(raw.start), float(raw.end), text)
 
     def _decode(
-        self, audio: np.ndarray, loud: np.ndarray, chunks: list[Chunk], language: str, hotwords: str | None
+        self,
+        audio: np.ndarray,
+        loud: np.ndarray,
+        chunks: list[Chunk],
+        language: str,
+        hotwords: str | None,
+        split_sparse: bool = True,
     ) -> Iterator[Any]:
         """Raw faster-whisper segments for the chunks, in order.
 
         A chunk that fills the whole token budget was cut off by the decoder, so it is
         decoded again as two halves (and those again, if needed) until every word is in.
+        A chunk with far too few words is decoded again as two halves once (split_sparse),
+        not again and again: near-silent halves make Whisper invent text.
         """
         if not chunks:
             return
@@ -219,15 +246,73 @@ class Engine:
                 log.warning(
                     "[%.1fs -> %.1fs] filled the decoder's token budget; decoding it in two parts", raw.start, raw.end
                 )
-                yield from self._decode(audio, loud, halve(Chunk(raw.start, raw.end), loud), language, hotwords)
+                yield from self._decode(
+                    audio, loud, halve(Chunk(raw.start, raw.end), loud), language, hotwords, split_sparse
+                )
+            elif split_sparse and self.stopped_early(raw) and not self._dropped(raw, hotwords):
+                # A prompt echo or an invented line is left as it is so decode() drops it: halved,
+                # each half is too short to be recognised as an echo and the echo would stay.
+                log.warning(
+                    "[%.1fs -> %.1fs] only %d words for the whole chunk; decoding it in two parts",
+                    raw.start,
+                    raw.end,
+                    len(raw.text.split()),
+                )
+                yield from self._decode(
+                    audio, loud, halve(Chunk(raw.start, raw.end), loud), language, hotwords, split_sparse=False
+                )
             else:
                 yield raw
+
+    def fit_hotwords(self, terms: Sequence[str], max_tokens: int = HOTWORD_TOKENS) -> str | None:
+        """The glossary names as one hotword prompt, keeping whole names, in order, while they fit.
+
+        The names left out are logged: past the limit faster-whisper would cut the prompt
+        mid-name, without a word, and leave less room for the text.
+        """
+        terms = [term for term in terms if term.strip()]
+        hf_tokenizer = getattr(self.model, "hf_tokenizer", None)
+        if not terms or hf_tokenizer is None:
+            return ", ".join(terms) or None
+        kept: list[str] = []
+        for term in terms:
+            prompt = " " + ", ".join([*kept, term])
+            if len(hf_tokenizer.encode(prompt, add_special_tokens=False).ids) > max_tokens:
+                break
+            kept.append(term)
+        if len(kept) < len(terms):
+            log.warning(
+                "%d of %d glossary names fit the %d-token hotword prompt; left out: %s",
+                len(kept),
+                len(terms),
+                max_tokens,
+                ", ".join(terms[len(kept) :]),
+            )
+        return ", ".join(kept) or None
 
     def budget(self, hotwords: str | None) -> int | None:
         """The token budget for one chunk with these hotwords (cached per hotword string)."""
         if hotwords not in self._budgets:
             self._budgets[hotwords] = token_budget(self.model, hotwords)
         return self._budgets[hotwords]
+
+    @staticmethod
+    def _dropped(raw: Any, hotwords: str | None) -> bool:
+        """True for a segment decode() leaves out: invented, or the hotword prompt repeated back."""
+        text = raw.text.strip()
+        return is_invented(
+            text, getattr(raw, "no_speech_prob", 0.0), getattr(raw, "avg_logprob", 0.0)
+        ) or echoes_hotwords(text, hotwords, raw.end - raw.start)
+
+    @staticmethod
+    def stopped_early(raw: Any) -> bool:
+        """True when a long chunk came back with far too few words for its length: Whisper stopped before its end.
+
+        An empty chunk is Whisper hearing no speech (noise, hold music), not stopping early.
+        """
+        seconds = raw.end - raw.start
+        words = len(raw.text.split())
+        return seconds >= SPARSE_CHUNK_SECONDS and 0 < words < MIN_WORDS_PER_SECOND * seconds
 
     def ran_out_of_tokens(self, raw: Any, hotwords: str | None = None) -> bool:
         """True when a chunk's text stopped at the token limit (measured: 224 tokens, 223 with a shorter max_length)."""

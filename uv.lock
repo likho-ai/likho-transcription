@@ -551,7 +551,7 @@ dependencies = [
 [[package]]
 name = "likho-hinglish"
 version = "0.1.0"
-source = { git = "https://github.com/likho-ai/likho-language?subdirectory=packages%2Flikho-hinglish&tag=v0.1.0#f95d1ed142cb47fd5e07a379b96afedafa21cc30" }
+source = { git = "https://github.com/likho-ai/likho-language?subdirectory=packages%2Flikho-hinglish&tag=v0.3.1-rc.1#5998cb4a4f771ac89a211e18a599b6e6ad8bd10f" }
 
 [[package]]
 name = "likho-transcription"
@@ -592,7 +592,7 @@ requires-dist = [
     { name = "grpcio-health-checking", specifier = ">=1.70" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "likho-contracts", git = "https://github.com/likho-ai/likho-contracts?subdirectory=packages%2Fpython&tag=v0.14.0-rc.2" },
-    { name = "likho-hinglish", git = "https://github.com/likho-ai/likho-language?subdirectory=packages%2Flikho-hinglish&tag=v0.1.0" },
+    { name = "likho-hinglish", git = "https://github.com/likho-ai/likho-language?subdirectory=packages%2Flikho-hinglish&tag=v0.3.1-rc.1" },
     { name = "nats-py", specifier = ">=2.9" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.30" },
     { name = "opentelemetry-exporter-prometheus", specifier = ">=0.51b0" },

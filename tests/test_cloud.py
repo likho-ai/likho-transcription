@@ -179,9 +179,11 @@ def test_without_any_chunk_the_first_detection_stands() -> None:
 
 
 def test_one_urdu_word_in_a_devanagari_line_is_rewritten_too() -> None:
-    mixed = "आज़ान دهان जी"
+    mixed = "हाँ जी बिल्कुल आप बताइए دهان मैं सुन रहा हूँ"
     assert has_arabic_letters(mixed) and not mostly_arabic_script(mixed)
     api = FakeApi([mixed, mixed])
-    engine = CloudEngine(EngineSettings(), model="m", api_key="k", post=api, convert=lambda t: "आज़ान दहान जी")
+    engine = CloudEngine(
+        EngineSettings(), model="m", api_key="k", post=api, convert=lambda t: "हाँ जी बिल्कुल आप बताइए दहान मैं सुन रहा हूँ"
+    )
     lines = list(engine.decode(np.zeros(SAMPLE_RATE * 6, dtype=np.float32), _plan((0.0, 4.0)), "hi", None))
-    assert [x.text for x in lines] == ["आज़ान दहान जी"]
+    assert [x.text for x in lines] == ["हाँ जी बिल्कुल आप बताइए दहान मैं सुन रहा हूँ"]

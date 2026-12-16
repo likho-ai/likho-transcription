@@ -8,9 +8,17 @@ import numpy as np
 import pytest
 
 from likho_engine.chunking import Chunk
-from likho_engine.cloud import CLOUD_MODELS, DEVANAGARI_HINT, CloudEngine, mostly_arabic_script, wav_bytes
+from likho_engine.cloud import (
+    CLOUD_MODELS,
+    DEVANAGARI_HINT,
+    CloudEngine,
+    has_non_roman_letters,
+    mostly_arabic_script,
+    wav_bytes,
+)
 from likho_engine.config import SAMPLE_RATE, EngineSettings
 from likho_engine.engine import ChunkPlan, StopRequested
+from likho_engine.transcript import _roman_only
 from likho_transcription.errors import JobError
 from likho_transcription.runner import EngineProvider
 from likho_transcription.settings import Settings
@@ -132,3 +140,21 @@ class TestRegistry:
     async def test_it_returns_the_cloud_engine_under_its_registry_id(self) -> None:
         engine, registry_id = await EngineProvider(Settings(openai_api_key="k")).get("openai/gpt-4o-mini-transcribe")
         assert isinstance(engine, CloudEngine) and registry_id == "openai/gpt-4o-mini-transcribe"
+
+
+def test_has_non_roman_letters() -> None:
+    assert has_non_roman_letters("jaldi aao جی")
+    assert has_non_roman_letters("जी")
+    assert not has_non_roman_letters("ji haan, theek hai 12?")
+
+
+def test_a_hinglish_line_with_other_letters_is_romanized_by_an_engine_that_can() -> None:
+    engine = CloudEngine(
+        EngineSettings(), model="gpt-4o-mini-transcribe", api_key="k", romanize=lambda t: "ji hello hakim"
+    )
+    assert _roman_only(engine, "جی ہیلو حکیم", "جی ہیلو حکیم") == "ji hello hakim"
+    # a clean line is left alone, and a failed or still non-Roman answer keeps the line
+    assert _roman_only(engine, "जी", "ji") == "ji"
+    bad = CloudEngine(EngineSettings(), model="m", api_key="k", romanize=lambda t: "جی")
+    assert _roman_only(bad, "جی", "جی") == "جی"
+    assert _roman_only(object(), "जी", "जी") == "जी"  # type: ignore[arg-type]

@@ -12,6 +12,7 @@ import io
 import json
 import logging
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 import uuid
@@ -40,11 +41,21 @@ Post = Callable[[str, bytes, dict[str, str]], dict[str, Any]]
 Convert = Callable[[str], str]
 
 CONVERT_MODEL = "gpt-4o-mini"
+ROMANIZE_PROMPT = (
+    "Write the text in Hinglish: Roman (Latin) letters only, the way people type Hindi/Urdu in a chat, for example "
+    "'aap kaise hain, dawai li kya'. Keep every word and the same order; do not translate, correct, shorten or add "
+    "anything. Answer with the rewritten text only."
+)
 CONVERT_PROMPT = (
     "Rewrite the text in Devanagari script. Only the script changes: keep every word as it is, the same Hindi/Urdu "
     "words and the same order. Do not translate, correct, shorten or add anything. English words may be written in "
     "Devanagari as people say them. Answer with the rewritten text only."
 )
+
+
+def has_non_roman_letters(text: str) -> bool:
+    """Any letter outside the Latin alphabet (Urdu, Devanagari, ...): not Hinglish yet."""
+    return any(c.isalpha() and "LATIN" not in unicodedata.name(c, "") for c in text)
 
 
 def mostly_arabic_script(text: str) -> bool:
@@ -98,6 +109,7 @@ class CloudEngine:
         timeout: float = 120.0,
         post: Post | None = None,
         convert: Convert | None = None,
+        romanize: Convert | None = None,
     ) -> None:
         self.settings = settings
         self.model = model
@@ -107,6 +119,7 @@ class CloudEngine:
         self._post = post or self._http_post
         self._chat_url = base_url.rstrip("/") + "/chat/completions"
         self._convert = convert or self._http_convert
+        self._romanizer = romanize or self._http_romanize
 
     # --- what transcribe() asks of an engine -------------------------------------------------------
 
@@ -173,12 +186,22 @@ class CloudEngine:
                 continue
             yield Line(float(chunk.start), float(chunk.end), text)
 
+    def romanize(self, text: str) -> str:
+        """The text in Hinglish (Roman letters), for a line whose Hinglish layer still has other letters."""
+        return self._romanizer(text)
+
     def _http_convert(self, text: str) -> str:
+        return self._chat(CONVERT_PROMPT, text)
+
+    def _http_romanize(self, text: str) -> str:
+        return self._chat(ROMANIZE_PROMPT, text)
+
+    def _chat(self, instruction: str, text: str) -> str:
         body = json.dumps(
             {
                 "model": CONVERT_MODEL,
                 "temperature": 0,
-                "messages": [{"role": "system", "content": CONVERT_PROMPT}, {"role": "user", "content": text}],
+                "messages": [{"role": "system", "content": instruction}, {"role": "user", "content": text}],
             }
         ).encode()
         headers = {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"}

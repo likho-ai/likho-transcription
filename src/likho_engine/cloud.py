@@ -58,6 +58,11 @@ def has_non_roman_letters(text: str) -> bool:
     return any(c.isalpha() and "LATIN" not in unicodedata.name(c, "") for c in text)
 
 
+def has_arabic_letters(text: str) -> bool:
+    """Any Arabic-script (Urdu) letter, even one word in a Devanagari line: the Hinglish rules do not read it."""
+    return any("\u0600" <= c <= "\u06ff" or "\u0750" <= c <= "\u077f" for c in text if c.isalpha())
+
+
 def mostly_arabic_script(text: str) -> bool:
     """More than a third of the letters are Arabic-script (Urdu): the Devanagari layer needs another try."""
     letters = [c for c in text if c.isalpha()]
@@ -182,9 +187,10 @@ class CloudEngine:
             self._chunks_seen += 1
             if mostly_arabic_script(text):
                 self._urdu_chunks += 1
+            if has_arabic_letters(text):
                 retry = {**fields, "prompt": DEVANAGARI_HINT + (hotwords or "")}
                 again = str(self._post(self._url, audio_file, retry).get("text") or "").strip()
-                if again and not mostly_arabic_script(again):
+                if again and not has_arabic_letters(again):
                     text = again
                 else:
                     # Still Urdu script: only the script is changed, by a small text model (no audio goes again).
@@ -193,7 +199,7 @@ class CloudEngine:
                     except Exception:
                         log.exception("[%.1fs -> %.1fs] could not be rewritten in Devanagari", chunk.start, chunk.end)
                         converted = ""
-                    if converted and not mostly_arabic_script(converted):
+                    if converted and not has_arabic_letters(converted):
                         text = converted
                     else:
                         log.warning("[%.1fs -> %.1fs] stays in Arabic script", chunk.start, chunk.end)

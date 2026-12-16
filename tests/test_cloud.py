@@ -158,3 +158,20 @@ def test_a_hinglish_line_with_other_letters_is_romanized_by_an_engine_that_can()
     bad = CloudEngine(EngineSettings(), model="m", api_key="k", romanize=lambda t: "جی")
     assert _roman_only(bad, "جی", "جی") == "جی"
     assert _roman_only(object(), "जी", "जी") == "जी"  # type: ignore[arg-type]
+
+
+def test_the_language_mix_is_the_share_of_chunks_written_in_urdu_script() -> None:
+    urdu = "جی ہیلو حکیم"
+    api = FakeApi(["जी हाँ", urdu, urdu, "ठीक है"])  # chunk 2 and 3 are retried: the second answers are Urdu too
+    api.answers = ["जी हाँ", urdu, urdu, "ठीक है"]
+    engine = CloudEngine(EngineSettings(), model="m", api_key="k", post=api, convert=lambda t: "जी हैलो हकीम")
+    audio = np.zeros(SAMPLE_RATE * 20, dtype=np.float32)
+    list(engine.decode(audio, _plan((0.0, 3.0), (3.0, 6.0), (6.0, 9.0)), "hi", None))
+    mix = engine.refine_detection(engine.detect(audio))
+    assert mix.candidates == (("hi", 0.667), ("ur", 0.333)) and mix.language == "hi"
+
+
+def test_without_any_chunk_the_first_detection_stands() -> None:
+    engine = _engine(FakeApi([]))
+    first = engine.detect(np.zeros(10, dtype=np.float32))
+    assert engine.refine_detection(first) == first

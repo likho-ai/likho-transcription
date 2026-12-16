@@ -163,6 +163,10 @@ def transcribe(
         if on_segment is not None:
             on_segment(segment)
 
+    refine = getattr(engine, "refine_detection", None)
+    if refine is not None and segments:
+        detection = refine(detection)  # an engine that cannot detect up front reports the mix it found
+
     return Transcript(
         source=str(source),
         detection=detection,

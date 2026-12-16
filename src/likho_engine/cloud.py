@@ -120,15 +120,30 @@ class CloudEngine:
         self._chat_url = base_url.rstrip("/") + "/chat/completions"
         self._convert = convert or self._http_convert
         self._romanizer = romanize or self._http_romanize
+        self._chunks_seen = 0  # speech chunks of the call being decoded
+        self._urdu_chunks = 0  # ... of which the model wrote in Urdu script
 
     # --- what transcribe() asks of an engine -------------------------------------------------------
 
     def detect(self, audio: np.ndarray) -> Detection:
         """The language is not guessed here (that would cost a call): Hindi, the language of these calls.
 
-        The decode policy of the workspace (likho-language) still decides what the line is decoded as.
+        The decode policy of the workspace (likho-language) still decides what the line is decoded as. After the
+        call is decoded, refine_detection() replaces this with the real mix.
         """
         return Detection("hi", 1.0, (("hi", 1.0),))
+
+    def refine_detection(self, first: Detection) -> Detection:
+        """The language mix of the call just decoded: the share of its speech chunks that the model wrote in
+        Urdu script (Urdu-sounding speech) against Devanagari (Hindi). Calls here mix the two; this lets the
+        screen show both with their share instead of a fixed Hindi 1.00."""
+        total = self._chunks_seen
+        if total == 0:
+            return first
+        urdu = self._urdu_chunks / total
+        ranked = sorted((("hi", 1.0 - urdu), ("ur", urdu)), key=lambda c: -c[1])
+        shown = tuple((code, round(p, 3)) for code, p in ranked if p > 0)
+        return Detection(shown[0][0], shown[0][1], shown)
 
     def plan(self, audio: np.ndarray) -> ChunkPlan:
         chunks = plan_chunks(
@@ -152,6 +167,7 @@ class CloudEngine:
         hotwords: str | None = None,
         should_stop: Callable[[], bool] | None = None,
     ) -> Iterator[Line]:
+        self._chunks_seen = self._urdu_chunks = 0
         for chunk in plan.chunks:
             if should_stop is not None and should_stop():
                 raise StopRequested
@@ -163,7 +179,9 @@ class CloudEngine:
                 fields["prompt"] = hotwords
             audio_file = wav_bytes(samples)
             text = str(self._post(self._url, audio_file, fields).get("text") or "").strip()
+            self._chunks_seen += 1
             if mostly_arabic_script(text):
+                self._urdu_chunks += 1
                 retry = {**fields, "prompt": DEVANAGARI_HINT + (hotwords or "")}
                 again = str(self._post(self._url, audio_file, retry).get("text") or "").strip()
                 if again and not mostly_arabic_script(again):

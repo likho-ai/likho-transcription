@@ -43,6 +43,28 @@ SPARSE_CHUNK_SECONDS = 6.0
 MIN_WORDS_PER_SECOND = 0.5
 
 
+class SpeechEngine(Protocol):
+    """What transcribe() needs of an engine: the local Whisper Engine and the OpenAI CloudEngine both have it."""
+
+    settings: EngineSettings
+    compute_type: str
+
+    def detect(self, audio: np.ndarray) -> "Detection": ...
+
+    def plan(self, audio: np.ndarray) -> "ChunkPlan": ...
+
+    def fit_hotwords(self, terms: Sequence[str], max_tokens: int = ...) -> str | None: ...
+
+    def decode(
+        self,
+        audio: np.ndarray,
+        plan: "ChunkPlan",
+        language: str,
+        hotwords: str | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> Iterator["Line"]: ...
+
+
 class StopRequested(Exception):  # noqa: N818 - a signal, not an error
     """Raised inside decode() when the caller asked to stop (a cancelled job)."""
 

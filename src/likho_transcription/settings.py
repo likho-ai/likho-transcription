@@ -38,6 +38,12 @@ class Settings(BaseSettings):
 
     # --- speech model ---------------------------------------------------------
     default_model: str = "turbo"
+    # OpenAI speech-to-text as a second engine (models openai/gpt-4o-transcribe and openai/gpt-4o-mini-transcribe).
+    # Without a key they are not offered. The audio of a call is sent to OpenAI when one is chosen: only after the
+    # company agrees. The key belongs in .env.<env>.local, never in a committed file.
+    openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_timeout_seconds: float = 120.0
     # likho-ml, whose registry names the default model (an admin chooses it). Empty: always
     # default_model. When likho-ml cannot answer, or names a model this worker cannot load,
     # default_model is used, so transcription never stops on the registry.

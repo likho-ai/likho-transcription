@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from likho_engine.chunking import Chunk
-from likho_engine.cloud import CLOUD_MODELS, CloudEngine, wav_bytes
+from likho_engine.cloud import CLOUD_MODELS, DEVANAGARI_HINT, CloudEngine, mostly_arabic_script, wav_bytes
 from likho_engine.config import SAMPLE_RATE, EngineSettings
 from likho_engine.engine import ChunkPlan, StopRequested
 from likho_transcription.errors import JobError
@@ -70,6 +70,46 @@ def test_the_prompt_is_the_first_forty_terms() -> None:
     engine = _engine(FakeApi([]))
     assert engine.fit_hotwords([f"t{i}" for i in range(100)]) == ", ".join(f"t{i}" for i in range(40))
     assert engine.fit_hotwords([]) is None
+
+
+def test_a_chunk_answered_in_urdu_script_is_asked_for_again_with_the_devanagari_hint() -> None:
+    api = FakeApi(["جی ہیلو حکیم سلیمان کا ان کے ساتھ بات", "जी हैलो हकीम सुलेमान का उनके साथ बात"])
+    audio = np.zeros(SAMPLE_RATE * 6, dtype=np.float32)
+    lines = list(_engine(api).decode(audio, _plan((0.0, 4.0)), "hi", "हकीम"))
+    assert [x.text for x in lines] == ["जी हैलो हकीम सुलेमान का उनके साथ बात"]
+    assert api.calls[1][1]["prompt"] == DEVANAGARI_HINT + "हकीम"
+    assert not mostly_arabic_script(lines[0].text)
+
+
+def test_a_chunk_still_in_urdu_script_is_rewritten_in_devanagari_by_a_text_model() -> None:
+    urdu = "جی ہیلو حکیم سلیمان"
+    api = FakeApi([urdu, urdu])
+    asked: list[str] = []
+
+    def convert(text: str) -> str:
+        asked.append(text)
+        return "जी हैलो हकीम सुलेमान"
+
+    engine = CloudEngine(EngineSettings(), model="gpt-4o-mini-transcribe", api_key="k", post=api, convert=convert)
+    lines = list(engine.decode(np.zeros(SAMPLE_RATE * 6, dtype=np.float32), _plan((0.0, 4.0)), "hi", None))
+    assert [x.text for x in lines] == ["जी हैलो हकीम सुलेमान"] and asked == [urdu]
+
+
+def test_a_failed_rewrite_keeps_the_line_and_does_not_stop_the_call() -> None:
+    api = FakeApi(["جی ہیلو", "جی ہیلو"])
+
+    def convert(text: str) -> str:
+        raise RuntimeError("down")
+
+    engine = CloudEngine(EngineSettings(), model="gpt-4o-mini-transcribe", api_key="k", post=api, convert=convert)
+    lines = list(engine.decode(np.zeros(SAMPLE_RATE * 6, dtype=np.float32), _plan((0.0, 4.0)), "hi", None))
+    assert [x.text for x in lines] == ["جی ہیلو"]
+
+
+def test_devanagari_and_english_are_not_arabic_script() -> None:
+    assert not mostly_arabic_script("जी हाँ sir ठीक है")
+    assert not mostly_arabic_script("")
+    assert mostly_arabic_script("جی ہاں ٹھیک ہے")
 
 
 class TestRegistry:

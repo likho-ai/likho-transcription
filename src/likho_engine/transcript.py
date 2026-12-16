@@ -6,7 +6,9 @@ as, which names to listen for, and how layer 1 is written in Roman letters. The 
 line uses LocalLanguage (rules and files on this machine); the service asks likho-language.
 """
 
+import logging
 import time
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +20,8 @@ from likho_hinglish import Transliterator
 from likho_engine.audio import duration_seconds, load_audio
 from likho_engine.cleanup import collapse_repeats
 from likho_engine.engine import Detection, SpeechEngine
+
+log = logging.getLogger(__name__)
 
 # English calls are left as they are when the model is at least this sure.
 ENGLISH_THRESHOLD = 0.80
@@ -97,6 +101,20 @@ class LocalLanguage:
         return self._transliterator.text(text)
 
 
+def _roman_only(engine: SpeechEngine, script: str, roman: str) -> str:
+    """The Hinglish layer holds Roman letters only. An engine that can (the OpenAI one) romanizes a line that
+    still has other letters (Urdu script the rules do not read); the line is kept as it is if that fails."""
+    romanize = getattr(engine, "romanize", None)
+    if romanize is None or not any(c.isalpha() and "LATIN" not in unicodedata.name(c, "") for c in roman):
+        return roman
+    try:
+        fixed = str(romanize(script)).strip()
+    except Exception:
+        log.exception("a Hinglish line could not be romanized")
+        return roman
+    return fixed if fixed and not any(c.isalpha() and "LATIN" not in unicodedata.name(c, "") for c in fixed) else roman
+
+
 def transcribe(
     engine: SpeechEngine,
     source: Path | str,
@@ -138,6 +156,8 @@ def transcribe(
     for line in engine.decode(audio, plan, decision.decode_as, hotwords, should_stop):
         script = collapse_repeats(line.text)
         roman = language.to_roman(script) if decision.transliterate else script
+        if decision.transliterate:
+            roman = _roman_only(engine, script, roman)
         segment = Segment(len(segments), line.start, line.end, script, roman)
         segments.append(segment)
         if on_segment is not None:

@@ -17,7 +17,7 @@ from likho_hinglish import Transliterator
 
 from likho_engine.audio import duration_seconds, load_audio
 from likho_engine.cleanup import collapse_repeats
-from likho_engine.engine import Detection, Engine
+from likho_engine.engine import Detection, SpeechEngine
 
 # English calls are left as they are when the model is at least this sure.
 ENGLISH_THRESHOLD = 0.80
@@ -98,7 +98,7 @@ class LocalLanguage:
 
 
 def transcribe(
-    engine: Engine,
+    engine: SpeechEngine,
     source: Path | str,
     language: Language,
     *,

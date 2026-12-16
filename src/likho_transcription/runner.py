@@ -13,6 +13,7 @@ from typing import Any
 
 from likho_engine import Decision, Detection, Engine, EngineSettings, Segment, StopRequested, Transcript, transcribe
 from likho_engine.audio import load_audio
+from likho_engine.cloud import CLOUD_MODELS, CloudEngine
 from likho_engine.config import MODEL_CHOICES
 from likho_engine.transcript import SCRIPTS
 from likho_transcription.defaults import RegistryDefault
@@ -25,6 +26,7 @@ from likho_transcription.store import Document, TranscriptStore
 log = logging.getLogger(__name__)
 
 ENGINE_NAME = "faster-whisper"
+CLOUD_ENGINE_NAME = "openai"
 
 EngineFactory = Callable[[str], Engine]
 OnStarted = Callable[[float, Detection, Decision], Awaitable[None]]
@@ -53,7 +55,7 @@ class EngineProvider:
         self._settings = settings
         self._factory = factory or self._load
         self._defaults = defaults
-        self._engine: Engine | None = None
+        self._engine: Engine | CloudEngine | None = None
         self._size = ""
         self._lock = asyncio.Lock()
 
@@ -69,6 +71,28 @@ class EngineProvider:
             )
         )
 
+    def _load_cloud(self, model: str) -> CloudEngine:
+        return CloudEngine(
+            EngineSettings(min_speech_seconds=self._settings.min_speech_seconds),
+            model=model,
+            api_key=self._settings.openai_api_key,
+            base_url=self._settings.openai_base_url,
+            timeout=self._settings.openai_timeout_seconds,
+        )
+
+    def _cloud_model(self, registry_id: str) -> str | None:
+        """The OpenAI model a registry id names ("openai/gpt-4o-transcribe"), or None for a local one."""
+        engine, _, name = registry_id.rpartition("/")
+        if engine != CLOUD_ENGINE_NAME:
+            return None
+        if name not in CLOUD_MODELS or not self._settings.openai_api_key:
+            raise JobError(
+                "model_unavailable",
+                f"The model {registry_id!r} is not available (it needs OPENAI_API_KEY on this worker)",
+                retryable=False,
+            )
+        return name
+
     @property
     def default_registry_id(self) -> str:
         """This worker's own default (DEFAULT_MODEL); the registry's may differ (current_default)."""
@@ -82,7 +106,8 @@ class EngineProvider:
 
     def can_load(self, registry_id: str) -> bool:
         try:
-            self.size_of(registry_id)
+            if self._cloud_model(registry_id) is None:
+                self.size_of(registry_id)
         except JobError:
             return False
         return True
@@ -98,21 +123,28 @@ class EngineProvider:
 
     def registry_ids(self) -> list[str]:
         sizes = dict.fromkeys((self._settings.default_model, *MODEL_CHOICES))
-        return [f"{ENGINE_NAME}/{size}" for size in sizes]
+        local = [f"{ENGINE_NAME}/{size}" for size in sizes]
+        cloud = [f"{CLOUD_ENGINE_NAME}/{name}" for name in CLOUD_MODELS] if self._settings.openai_api_key else []
+        return local + cloud
 
-    async def get(self, registry_id: str) -> tuple[Engine, str]:
-        size = self.size_of(registry_id or await self.current_default())
+    async def get(self, registry_id: str) -> tuple[Engine | CloudEngine, str]:
+        wanted = registry_id or await self.current_default()
+        cloud = self._cloud_model(wanted)
+        size = cloud if cloud is not None else self.size_of(wanted)
+        name = f"{CLOUD_ENGINE_NAME}/{size}" if cloud is not None else f"{ENGINE_NAME}/{size}"
         async with self._lock:
-            if self._engine is None or self._size != size:
+            if self._engine is None or self._size != name:
                 self._engine = None  # free the old model before loading the next one
                 try:
-                    self._engine = await asyncio.to_thread(self._factory, size)
+                    load = self._load_cloud if cloud is not None else self._factory
+                    self._engine = await asyncio.to_thread(load, size)
                 except Exception as error:
                     raise JobError(
                         "model_unavailable", f"The model {size!r} could not be loaded", retryable=True
                     ) from error
-                self._size = size
-            return self._engine, f"{ENGINE_NAME}/{size}"
+                self._size = name
+            assert self._engine is not None
+            return self._engine, name
 
 
 class _BlockingLanguage:
@@ -271,14 +303,22 @@ class JobRunner:
 
     @staticmethod
     def _document(
-        job: JobRequest, engine: Engine, registry_id: str, transcript: Transcript, language: _BlockingLanguage
+        job: JobRequest,
+        engine: Engine | CloudEngine,
+        registry_id: str,
+        transcript: Transcript,
+        language: _BlockingLanguage,
     ) -> Document:
         detection = transcript.detection
         return {
             "recording_id": job.recording_id,
             "job_id": job.job_id,
             "workspace_id": job.workspace_id,
-            "model": {"registry_id": registry_id, "engine": ENGINE_NAME, "compute": engine.compute_type},
+            "model": {
+                "registry_id": registry_id,
+                "engine": registry_id.partition("/")[0] or ENGINE_NAME,
+                "compute": engine.compute_type,
+            },
             "language": {
                 "detected": detection.language,
                 "probability": detection.probability,

@@ -12,6 +12,7 @@ from likho_engine.cloud import (
     CLOUD_MODELS,
     DEVANAGARI_HINT,
     CloudEngine,
+    has_arabic_letters,
     has_non_roman_letters,
     mostly_arabic_script,
     wav_bytes,
@@ -175,3 +176,12 @@ def test_without_any_chunk_the_first_detection_stands() -> None:
     engine = _engine(FakeApi([]))
     first = engine.detect(np.zeros(10, dtype=np.float32))
     assert engine.refine_detection(first) == first
+
+
+def test_one_urdu_word_in_a_devanagari_line_is_rewritten_too() -> None:
+    mixed = "आज़ान دهان जी"
+    assert has_arabic_letters(mixed) and not mostly_arabic_script(mixed)
+    api = FakeApi([mixed, mixed])
+    engine = CloudEngine(EngineSettings(), model="m", api_key="k", post=api, convert=lambda t: "आज़ान दहान जी")
+    lines = list(engine.decode(np.zeros(SAMPLE_RATE * 6, dtype=np.float32), _plan((0.0, 4.0)), "hi", None))
+    assert [x.text for x in lines] == ["आज़ान दहान जी"]

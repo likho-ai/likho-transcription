@@ -18,7 +18,7 @@ from faster_whisper.tokenizer import Tokenizer
 
 from likho_engine.audio import duration_seconds
 from likho_engine.chunking import Chunk, halve, loudness, plan_chunks
-from likho_engine.cleanup import echoes_hotwords, is_invented
+from likho_engine.cleanup import echoes_hotwords, is_invented, is_stock_line
 from likho_engine.config import LANGUAGE_CANDIDATES, SAMPLE_RATE, EngineSettings
 
 log = logging.getLogger(__name__)
@@ -226,16 +226,43 @@ class Engine:
         for raw in self._decode(audio, loud, list(plan.chunks), language, hotwords):
             if should_stop is not None and should_stop():
                 raise StopRequested
-            text = raw.text.strip()
-            if not text:
-                continue
-            if is_invented(text, getattr(raw, "no_speech_prob", 0.0), getattr(raw, "avg_logprob", 0.0)):
-                log.info("[%.1fs -> %.1fs] left out as invented: %s", raw.start, raw.end, text)
-                continue
-            if echoes_hotwords(text, hotwords, raw.end - raw.start):
-                log.info("[%.1fs -> %.1fs] left out as the hotword prompt repeated: %s", raw.start, raw.end, text)
-                continue
-            yield Line(float(raw.start), float(raw.end), text)
+            for kept in self._kept(audio, loud, raw, language, hotwords):
+                yield Line(float(kept.start), float(kept.end), kept.text.strip())
+
+    def _kept(
+        self, audio: np.ndarray, loud: np.ndarray, raw: Any, language: str, hotwords: str | None, again: bool = True
+    ) -> Iterator[Any]:
+        """The segments to keep for one decoded chunk: itself, or what a second try heard there.
+
+        A chunk that came back as the hotword prompt repeated is speech the prompt talked over: on
+        weak audio the model writes the glossary's names instead of the words (measured: 40% of
+        the speech of a batch of calls). It is decoded once more without the prompt. A chunk that
+        came back as a video outro is decoded once more in two halves. What the second try writes
+        is checked the same way, against the same names, and is left out if it fails again.
+        """
+        text = raw.text.strip()
+        if not text:
+            return
+        seconds = raw.end - raw.start
+        echo = echoes_hotwords(text, hotwords, seconds)
+        invented = is_invented(text, getattr(raw, "no_speech_prob", 0.0), getattr(raw, "avg_logprob", 0.0))
+        if not echo and not invented:
+            yield raw
+            return
+        chunk = Chunk(float(raw.start), float(raw.end))
+        retry: list[Chunk] = []
+        if again and echo:
+            log.info("[%.1fs -> %.1fs] the hotword prompt repeated; decoding it without the prompt", raw.start, raw.end)
+            retry = [chunk]
+        elif again and is_stock_line(text) and seconds >= SPARSE_CHUNK_SECONDS:
+            log.info("[%.1fs -> %.1fs] a video outro over a long chunk; decoding it in two parts", raw.start, raw.end)
+            retry = halve(chunk, loud)
+        if retry:
+            for second in self._decode(audio, loud, retry, language, None, split_sparse=False):
+                yield from self._kept(audio, loud, second, language, hotwords, again=False)
+            return
+        reason = "the hotword prompt repeated" if echo else "invented"
+        log.info("[%.1fs -> %.1fs] left out as %s: %s", raw.start, raw.end, reason, text)
 
     def _decode(
         self,

@@ -31,6 +31,15 @@ def is_invented(text: str, no_speech_prob: float = 0.0, avg_logprob: float = 0.0
     """True for a line the model most likely made up rather than heard."""
     if no_speech_prob > NO_SPEECH_PROBABILITY and avg_logprob < LOW_AVERAGE_LOGPROB:
         return True
+    return is_stock_line(text)
+
+
+def is_stock_line(text: str) -> bool:
+    """True for a short line built around a video outro ("सब्सक्राइब कर दो", "thanks for watching").
+
+    The model writes one over real speech too ("हेलो हेलो हेलो सब्सक्राइब" for the first ten seconds of a
+    call), so the engine decodes such a stretch once more before leaving it out.
+    """
     return len(text.split()) <= STOCK_LINE_WORDS and _STOCK.search(text) is not None
 
 

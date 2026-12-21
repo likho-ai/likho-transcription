@@ -147,8 +147,26 @@ class TestDecode:
         assert halves[0]["start"] == 0.0 and halves[1]["end"] == 10.0 and halves[0]["end"] == halves[1]["start"]
         assert [line.text for line in lines] == ["नमस्ते जी आपका स्वागत है", "धन्यवाद जी आपका दिन शुभ हो"]
 
-    def test_a_hotword_echo_on_a_long_chunk_is_dropped_not_halved(self) -> None:
-        # 8.5 s holding only "पिनकोड, लैंडमार्क": too few words, but it is the prompt repeated back.
+    def test_a_hotword_echo_is_decoded_again_without_the_prompt(self) -> None:
+        # 8.5 s holding only "पिनकोड, लैंडमार्क" is the prompt repeated back over speech: the words are
+        # still in the audio, and without the prompt the model writes them.
+        audio = np.zeros(int(SAMPLE_RATE * 8.5), dtype=np.float32)
+
+        class Pipeline(EchoPipeline):
+            def transcribe(self, audio: object, **kwargs: object) -> tuple[object, None]:
+                self.text = " पिनकोड, लैंडमार्क " if kwargs["hotwords"] else " जी सर, आपका ऑर्डर कल पहुँच जाएगा "
+                return super().transcribe(audio, **kwargs)
+
+        pipeline = Pipeline("")
+        engine, _ = fake_engine(pipeline=pipeline)
+
+        lines = list(engine.decode(audio, engine.plan(audio), "hi", hotwords="पिनकोड, लैंडमार्क, ओटीपी"))
+
+        assert [(line.start, line.end, line.text) for line in lines] == [(0.0, 8.5, "जी सर, आपका ऑर्डर कल पहुँच जाएगा")]
+        assert [call["hotwords"] for call in pipeline.calls] == ["पिनकोड, लैंडमार्क, ओटीपी", None]
+        assert pipeline.calls[1]["clip_timestamps"] == [{"start": 0.0, "end": 8.5}]  # the whole chunk, not halves
+
+    def test_a_hotword_echo_that_comes_back_again_is_dropped(self) -> None:
         # Halved, each 4.25 s half would be too short to count as an echo and would stay in.
         audio = np.zeros(int(SAMPLE_RATE * 8.5), dtype=np.float32)
         pipeline = EchoPipeline(" पिनकोड, लैंडमार्क ")
@@ -157,11 +175,41 @@ class TestDecode:
         lines = list(engine.decode(audio, engine.plan(audio), "hi", hotwords="पिनकोड, लैंडमार्क, ओटीपी"))
 
         assert lines == []
-        assert len(pipeline.calls) == 1  # not decoded again in halves
+        assert len(pipeline.calls) == 2  # once more without the prompt, then no further
 
-    def test_an_invented_line_on_a_long_chunk_is_dropped_not_halved(self) -> None:
+    def test_a_video_outro_on_a_long_chunk_is_decoded_again_in_halves(self) -> None:
+        audio = np.zeros(int(SAMPLE_RATE * 8.5), dtype=np.float32)
+
+        class Pipeline(EchoPipeline):
+            def transcribe(self, audio: object, **kwargs: object) -> tuple[object, None]:
+                self.text = " हेलो हेलो हेलो सब्सक्राइब " if len(self.calls) == 0 else " हेलो, हकीम साहब के यहाँ से बोल रही हूँ "
+                return super().transcribe(audio, **kwargs)
+
+        pipeline = Pipeline("")
+        engine, _ = fake_engine(pipeline=pipeline)
+
+        lines = list(engine.decode(audio, engine.plan(audio), "hi"))
+
+        assert [line.text for line in lines] == ["हेलो, हकीम साहब के यहाँ से बोल रही हूँ"] * 2
+        assert len(pipeline.calls[1]["clip_timestamps"]) == 2
+
+    def test_a_video_outro_that_comes_back_again_is_dropped(self) -> None:
         audio = np.zeros(int(SAMPLE_RATE * 8.5), dtype=np.float32)
         pipeline = EchoPipeline(" सब्सक्राइब कर दो ")
+        engine, _ = fake_engine(pipeline=pipeline)
+
+        assert list(engine.decode(audio, engine.plan(audio), "hi")) == []
+        assert len(pipeline.calls) == 2  # the two halves once, then no further
+
+    def test_a_line_rated_as_silence_is_dropped_without_a_second_try(self) -> None:
+        audio = np.zeros(int(SAMPLE_RATE * 8.5), dtype=np.float32)
+
+        class Pipeline(EchoPipeline):
+            def transcribe(self, audio: object, **kwargs: object) -> tuple[object, None]:
+                segments, _ = super().transcribe(audio, **kwargs)
+                return iter([SimpleNamespace(**vars(s), no_speech_prob=0.9, avg_logprob=-1.5) for s in segments]), None
+
+        pipeline = Pipeline(" हाँ जी बताइए क्या हुआ आपको वहाँ पर ")
         engine, _ = fake_engine(pipeline=pipeline)
 
         assert list(engine.decode(audio, engine.plan(audio), "hi")) == []
